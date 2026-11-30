@@ -20,9 +20,10 @@ Extending an ArcGIS Maps SDK + D3.js dashboard
 | `02_selection_linked.png` | *Setif* selected from the pie chart: the map zooms and every view highlights it |
 | `03_barchart_switch.png` | The same slot after pressing *Bar chart* |
 | `04_bubble_chart.png` | The bubble chart: population against unemployment |
-| `05_fisheye_map.png`, `06_fisheye_map_detail.png` | The circular fisheye lens on the map markers |
-| `07_fisheye_barchart.png` | The one-dimensional fisheye on the bar chart |
-| `08_fisheye_bubble.png` | The fisheye stretching both axes of the bubble chart |
+| `05_magnifier_lens.png` | The magnifying glass following the cursor on the map |
+| `06_fisheye_map.png`, `07_fisheye_map_detail.png` | The circular fisheye spreading the coastal markers |
+| `08_fisheye_barchart.png` | The one-dimensional fisheye on the bar chart |
+| `09_bubble_force.png` | The bubble chart after the force simulation has separated the bubbles |
 
 **How to run.** Open the folder in Visual Studio Code and start `ArcGIS_D3.html` with
 *Live Server* (right click → *Open with Live Server*). An internet connection is required:
@@ -43,12 +44,16 @@ The three charts share the same slot: the switch shows one and removes the other
 page, so the reader is never asked to compare three different encodings of the same ten
 values at once.
 
-A **fisheye lens** (task 6) can be switched on under the map. It acts in three places, and
-nowhere by default:
+A **lens** (task 6) can be switched on under the map, with two modes and *off* by default:
 
-* on the **map**, it spreads and magnifies the markers under the cursor;
-* on the **bar chart**, it widens the bars under the cursor;
-* on the **bubble chart**, it stretches both axes around the cursor.
+* **Magnifying glass** — the magnifier built into the ArcGIS view: a circle that follows
+  the cursor and shows the map enlarged inside it, like a real loupe;
+* **Fisheye** — the Sarkar & Brown circular distortion, which spreads the markers around
+  the cursor apart and magnifies them (up to 3.4×), leaving the rest of the map untouched.
+
+As soon as a lens is active it also works on the **bar chart**, where a one-dimensional
+fisheye widens the bars under the cursor. The **bubble chart** has its own interaction: a
+**force simulation** (see section 7).
 
 ---
 
@@ -241,6 +246,31 @@ const bubbleR = d3.scaleSqrt().range([7, 34]);   // AREA proportional to the val
 * a light grid lets a bubble be traced back to both axes, and every bubble carries a
   tooltip with the two exact values.
 
+**The bubbles are placed by a force simulation.** On the raw coordinates, six of the ten
+wilayas overlap in the lower left corner of the plot. Instead of accepting the occlusion
+or jittering the points, the layout is given to `d3.forceSimulation`:
+
+```js
+d3.forceSimulation(bubbleNodes)
+  .force("x", d3.forceX(n => bubbleX(n.d.population)).strength(0.22))
+  .force("y", d3.forceY(n => bubbleY(n.d.unemployment)).strength(0.22))
+  .force("collide", d3.forceCollide(n => bubbleRadius(n) + 2).strength(0.85))
+  .force("pointer", pointerRepulsion);
+```
+
+* `forceX` / `forceY` pull every bubble towards the position its two values give it, so
+  the chart keeps its meaning;
+* `forceCollide` forbids two bubbles from overlapping;
+* the equilibrium between the two is a **bubble chart with no occlusion**: a bubble sits
+  as close to its true coordinates as its neighbours allow;
+* a custom force pushes the bubbles away from the cursor, and a `d3.drag` behaviour lets
+  the reader grab one and move it — when it is released, the forces pull it back. Touching
+  the cloud is the cheapest way to find out what is hidden behind a big bubble.
+
+The price is explicit: a bubble is **near** its exact position, not exactly on it. This is
+the usual trade of a force-directed layout, and it is acceptable here because the exact
+figures are one hover away, while occlusion hides a wilaya completely.
+
 It is the only view that shows the **relation** between the two indicators: the pie answers
 a part-of-whole question, the bar chart a ranking question, the bubble chart a
 *correlation* question. On this teaching dataset it shows that the relation is weak —
@@ -249,14 +279,38 @@ is three times larger than anyone else with a middling rate.
 
 ---
 
-## 8. Task 6 — The fisheye lens
+## 8. Task 6 — The lens: magnifying glass and fisheye
 
 The ten markers are not evenly spread: five of them sit along the coast, a few pixels
 apart at the initial zoom. Zooming in separates them but pushes Ghardaia and Ouargla off
-the screen — the classic **focus + context** problem. A fisheye lens solves it without
-losing the context, and the same algorithm serves the two crowded charts.
+the screen — the classic **focus + context** problem. The lens offers the two classic
+answers to it, chosen in a dropdown under the map:
 
-### 8.1 The algorithm
+| Mode | What it does | What it costs |
+|---|---|---|
+| **Magnifying glass** | `view.magnifier`: a circle that follows the cursor and renders the map enlarged (1.25× to 3.25×) inside it | nothing is distorted, but the magnified disc **covers** the context it sits on |
+| **Fisheye** | the Sarkar & Brown distortion applied to the markers: they are pushed apart and enlarged near the cursor | nothing is hidden, but the displaced markers are **no longer at their true position** |
+
+The two are deliberately both present: they are the *overlay* and the *distortion* answers
+to the same problem, and the dropdown lets the reader compare them on the same data. The
+one-dimensional fisheye of the bar chart (section 8.4) is active in both modes.
+
+### 8.1 The magnifying glass
+
+```js
+view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };
+view.magnifier.size = lens.radius();                  // the "Size" slider
+view.magnifier.factor = 1 + lens.distortion() / 4;    // the "Strength" slider
+view.magnifier.visible = true;
+```
+
+The ArcGIS view carries a `Magnifier` object; it renders a magnified copy of the view
+inside a circle at the given screen position, with its own mask and crosshair. Nothing is
+displaced and no marker has to be redrawn: the loupe shows the map as it is, only bigger.
+It is the honest answer when the question is *what exactly is under the cursor*, and the
+natural one when the user expects a lens to behave like a lens.
+
+### 8.2 The fisheye algorithm
 
 The implementation is the **Sarkar & Brown circular fisheye** (1992), the same algorithm
 as the `d3.fisheye` plugin used in the force-graph lab. It was ported into the file by
@@ -285,7 +339,7 @@ Reading of the formula:
   which spreads the points closest to the focus the most.
 * `z` is the local magnification factor.
 
-### 8.2 On the map: the lens moves the ArcGIS markers themselves
+### 8.3 The fisheye on the map: the lens moves the ArcGIS markers themselves
 
 The lens does not act on a drawing placed over the map: it acts on the **real ArcGIS
 graphics**. For every wilaya, the true geographic position is projected to pixels with
@@ -311,7 +365,7 @@ The name of a wilaya appears under its marker as soon as the lens magnifies it, 
 disappears when the lens leaves — labels are a detail given on demand, not a permanent
 layer over the basemap.
 
-### 8.3 On the bar chart: a one-dimensional lens
+### 8.4 On the bar chart: a one-dimensional lens
 
 The `scale` variant of the algorithm is applied to the horizontal axis:
 
@@ -330,27 +384,20 @@ guarantees that two bars can never overlap. The value printed above a bar is hid
 the bar becomes narrower than 24 px, and a compressed name fades to 30 % opacity, because
 an unreadable label is worse than no label.
 
-### 8.4 On the bubble chart: the two axes are stretched
+### 8.5 Why the bubble chart does not use the lens
 
-In a scatter plot the **position is the data**, so moving a bubble freely — or enlarging
-it, since its area encodes a value — would corrupt what the chart says. The lens is
-therefore applied to the **two axes** (the one-dimensional variant, once horizontally and
-once vertically), and the grid lines and the tick labels are distorted with them:
+The lens was tried there and removed. In a scatter plot the **position is the data** and
+the **area is a value**: a bubble moved by a lens no longer sits on its gridline, and a
+bubble magnified by a lens announces a quantity it does not have. The crowding of the
+bubble chart is therefore handled by the force simulation described in section 7, which
+separates the bubbles *and* keeps every one of them as close as possible to the position
+its values give it.
 
-```js
-x = fisheye1d(bubbleX(d.population),   focusX, 3, 0, bubbleInnerW);
-y = fisheye1d(bubbleY(d.unemployment), focusY, 3, 0, bubbleInnerH);
-```
-
-Every bubble therefore stays exactly on its own gridline, its radius is never touched, and
-the reader can still read a value off the stretched axis. Only the *space between* the
-bubbles changes, which is precisely what the crowded lower-left corner needs.
-
-### 8.5 Why the lens is optional
+### 8.6 Why the lens is optional
 
 A permanent distortion would make the charts impossible to read quantitatively and the map
-geographically false. The checkbox is **off by default**, it governs the three views at
-once, and switching it off restores all of them instead of leaving the last distortion
+geographically false. The dropdown is on **Off** by default, it governs the map and the
+bar chart at once, and leaving it restores both instead of leaving the last distortion
 frozen on screen.
 
 ---
@@ -384,21 +431,24 @@ Marks and channels used:
 | Population share | Part of a whole | Slice | Angle |
 | Population and unemployment | Quantitative ×2 | Bubble | Position on two axes |
 | Current indicator | Quantitative | Bubble | Area (`scaleSqrt`) |
-| Magnification | Interaction state | Marker | Size + displacement (fisheye) |
+| Magnification | Interaction state | Marker | Size + displacement (fisheye) or magnified disc (loupe) |
 | Selection | Binary state | All views | Outline width + dimming of the others |
 
 The fisheye belongs to the **distortion-based focus + context** family of the course:
 instead of replacing the overview with a detail view (zoom), it deforms the space so that
 detail and context coexist in the same image. Its known cost is that positions become
-false, which is why the leader lines, the lens outline and the opt-out checkbox are part
+false, which is why the leader lines, the lens outline and the *Off* mode are part
 of the design and not decoration.
 
 ---
 
 ## 10. Known limits
 
-* While the lens is on, the markers are **not** at their true geographic position; the
-  hollow circles and the leader lines mitigate this, they do not cancel it.
+* In **fisheye** mode the markers are **not** at their true geographic position; the hollow
+  circles and the leader lines mitigate this, they do not cancel it. In **magnifying
+  glass** mode nothing moves, but the disc hides the part of the map it covers.
+* In the bubble chart the force simulation places a bubble *near*, not exactly on, its
+  coordinates.
 * The subject's task 6 asks for a bar chart drawn *inside* the map. That version was built
   first — one two-bar glyph per wilaya in an SVG overlay — and then removed on request,
   because the glyphs cluttered the coast. The map now carries plain coloured markers, and

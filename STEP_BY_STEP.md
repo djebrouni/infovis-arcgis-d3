@@ -343,9 +343,98 @@ is only third by population but first by unemployment (15.5 %), while Algiers, t
 larger than anyone else, sits in the middle of the range. That statement cannot be made
 with the pie, nor with a single bar chart.
 
+### 6.3 The force layout of the bubbles
+
+On the raw coordinates, six of the ten bubbles overlap in the lower left corner. The
+layout is therefore given to a **force simulation**:
+
+```js
+const bubbleSim = d3.forceSimulation(bubbleNodes)
+  .force("x", d3.forceX(n => bubbleX(n.d.population)).strength(0.22))
+  .force("y", d3.forceY(n => bubbleY(n.d.unemployment)).strength(0.22))
+  .force("collide", d3.forceCollide(n => bubbleRadius(n) + 2).strength(0.85))
+  .force("pointer", pointerRepulsion)
+  .on("tick", renderBubbles);
+```
+
+| Force | Role | Why that strength |
+|---|---|---|
+| `forceX` / `forceY` | pull each bubble towards the position of its two values | 0.22 is strong enough to keep the chart truthful, weak enough to let collisions work |
+| `forceCollide` | forbid two bubbles from overlapping | radius + 2 px, so a thin gap always separates two touching bubbles |
+| `pointerRepulsion` (custom) | push the bubbles away from the cursor | reach of 110 px; the impulse decreases linearly with the distance |
+
+```js
+function pointerRepulsion(alpha) {
+  if (!bubblePointer) return;
+  bubbleNodes.forEach(function (node) {
+    const dx = node.x - bubblePointer[0];
+    const dy = node.y - bubblePointer[1];
+    const distance = Math.sqrt(dx * dx + dy * dy) || 0.001;
+    if (distance < POINTER_REACH) {
+      const push = ((POINTER_REACH - distance) / POINTER_REACH) * alpha * 20;
+      node.vx += (dx / distance) * push;      // a force writes velocities, never x/y
+      node.vy += (dy / distance) * push;
+    }
+  });
+}
+```
+
+A custom force in d3 is simply a function of `alpha` that **modifies the velocities** of
+the nodes; writing `node.x` directly would fight the simulation instead of driving it.
+
+Three details that make the interaction behave:
+
+* **`alphaTarget`, not `restart()` alone.** While the cursor is inside the chart,
+  `bubbleSim.alphaTarget(0.25).restart()` keeps the simulation warm so the bubbles
+  really move; `alphaTarget(0)` on `pointerleave` lets it cool down and settle back.
+* **Drag.** `d3.drag()` fixes `node.fx / node.fy` while the bubble is held and sets them
+  back to `null` on release, so the forces pull it home. `clickDistance(4)` prevents a
+  drag of a few pixels from being read as a click, which would select a wilaya by accident.
+* **The simulation is stopped when the bubble chart is hidden** (`showChart()` calls
+  `bubbleSim.stop()`), because an invisible simulation running at 60 fps is pure waste.
+
+The nodes are a **separate array** (`{ d, x, y, vx, vy }`) rather than the `data` records
+themselves: a force simulation writes into its nodes, and the dataset of the application
+must stay clean — this is why the bubble handlers read `node.d.wilaya` where the bar chart
+reads `d.wilaya`.
+
 ---
 
-## Step 7 — Task 6: the fisheye lens
+## Step 7 — Task 6: the lens (magnifying glass + fisheye)
+
+### 7.0 Two answers to the same problem
+
+The lens is a `<select>` with three states, under the map:
+
+| Mode | Implementation | Character |
+|---|---|---|
+| *Off* | — | the default; no distortion anywhere |
+| *Magnifying glass* | `view.magnifier` (built into the ArcGIS view) | an **overlay**: a disc shows the map enlarged, nothing moves, but the disc covers what is under it |
+| *Fisheye (spread)* | the ported Sarkar & Brown algorithm, applied to the markers | a **distortion**: nothing is hidden, but the markers leave their true position |
+
+```js
+function updateMagnifier() {
+  if (lensMode === "loupe" && lensFocus) {
+    view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };
+    view.magnifier.size = lens.radius();                 // "Size" slider
+    view.magnifier.factor = 1 + lens.distortion() / 4;   // "Strength" slider
+    view.magnifier.visible = true;
+  } else {
+    view.magnifier.visible = false;
+    view.magnifier.position = null;
+  }
+}
+```
+
+The magnifying glass costs four lines because the SDK already has it: `view.magnifier` is
+an `Accessor` with `position`, `size`, `factor`, `visible`, a mask and a crosshair. It was
+added because a reader who switches a "lens" on expects a lens — a circle that magnifies —
+and because putting the two techniques side by side in the same page is exactly the
+comparison the course makes between *overlay* and *distortion* focus+context methods.
+
+The two sliders are shared: **Size** is the radius of the loupe and the radius of the
+fisheye, **Strength** is the magnification factor of the loupe and the distortion `D` of
+the fisheye. One control, two readings, no duplicated UI.
 
 ### 7.1 Why a fisheye
 
@@ -507,35 +596,30 @@ The cursor position is converted with `d3.pointer(event, chartGroup.node())`, wh
 the inverse of the current transformation matrix — required because the SVG is responsive
 (`width: 100%` over a `viewBox`), so one CSS pixel is not one user unit.
 
-### 7.6 On the bubble chart: the two axes are stretched
+### 7.6 Why the bubble chart does not use the lens
 
-The first attempt applied the **circular** lens to the bubbles, as on the map. It was
-wrong, and the screenshot of that attempt shows why: a bubble moved freely no longer sits
-on its gridline, and magnifying its radius corrupts the area, which *is* the value. In a
-scatter plot the position and the size are the data; only the space between the marks may
-be distorted.
+The lens was tried there, in two versions, and removed in both.
 
-The final version therefore applies the **one-dimensional lens to each axis**, and moves
-the grid and the tick labels with it:
+1. **The circular lens on the bubbles** (as on the map). Wrong: a bubble moved freely no
+   longer sits on its gridline, and magnifying its radius corrupts the **area**, which
+   *is* the value. In a scatter plot the position and the size are the data; only the
+   space between the marks may be distorted.
+2. **The one-dimensional lens on the two axes** (grid and ticks following, radii
+   untouched). Correct, and it worked — but it answers the same question as the force
+   simulation of step 6.3, which separates the bubbles *permanently* and lets the reader
+   push them with the cursor. Keeping both would have meant two decluttering mechanisms
+   fighting for the same pixels.
 
-```js
-x = fisheye1d(bubbleX(d.population),   focusX, 3, 0, bubbleInnerW);
-y = fisheye1d(bubbleY(d.unemployment), focusY, 3, 0, bubbleInnerH);
-// the gridlines and the tick labels go through exactly the same function
-```
-
-Every bubble stays on its own gridline, its radius is untouched, and a value can still be
-read off the stretched axis. This is why the axes of the bubble chart are drawn by hand
-(a frame, a grid and one `text` per tick) instead of `d3.axisBottom` / `d3.axisLeft`,
-exactly as for the bar chart.
+The force layout won because it is **always on**: the chart is readable before the reader
+touches anything, where a lens only helps while the cursor is in the right place.
 
 ### 7.7 Why the lens is optional
 
-A permanent distortion would make the charts impossible to read quantitatively and the map
-geographically false. The checkbox is **off by default**, it governs the three views at
-once, and switching it off resets all three distortions instead of leaving the last one
-frozen on screen. The radius and distortion sliders exist so the two parameters of the
-algorithm can be demonstrated.
+A permanent distortion would make the bar chart impossible to read quantitatively and the
+map geographically false. The dropdown is on **Off** by default, it governs the map and
+the bar chart at once, and leaving it resets both instead of leaving the last distortion
+frozen on screen. The two sliders exist so the parameters of the algorithm can be
+demonstrated at the defence.
 
 ---
 
@@ -552,9 +636,10 @@ also run) and checked scenario by scenario, with the browser console open:
 | *Bubble chart* button | the bubble chart takes the slot; bubble areas follow the dropdown |
 | Dropdown → *Unemployment (%)* | bar chart title, Y axis, values and heights updated; bubble areas updated; the selection survived the switch |
 | Click on a bubble (*Batna*) | marker, legend and banner follow, the map zooms |
-| Fisheye on, cursor over the coastal cluster | markers pushed apart and magnified up to 3.4×, leader lines back to the hollow circles, lens ring visible, Ghardaia and Ouargla untouched |
-| Fisheye on, cursor over the bar chart | bars under the cursor widened, compressed names faded, hidden values |
-| Fisheye on, cursor over the bubble chart | both axes stretched, grid and ticks following, bubble radii unchanged |
+| Lens = *Magnifying glass*, cursor over the coast | the ArcGIS loupe follows the cursor and shows the map enlarged inside its circle |
+| Lens = *Fisheye*, cursor over the coastal cluster | markers pushed apart and magnified up to 3.4×, leader lines back to the hollow circles, lens ring visible, Ghardaia and Ouargla untouched |
+| Lens on, cursor over the bar chart | bars under the cursor widened, compressed names faded, hidden values |
+| Cursor through the bubble cloud | the bubbles are pushed away and settle back; no two bubbles overlap |
 
 No JavaScript error appeared in any run. The messages from the ArcGIS SDK ("Using ArcGIS
 Maps SDK for JavaScript 5.2.9", "Only use ES modules from ArcGIS CDN for testing") are
@@ -580,8 +665,9 @@ screenshots of the first version of the dashboard are kept in
 | Two-way link map ↔ bars only | Five entry points (marker, slice, bar, bubble, legend) and one `updateSelection()` |
 | `view.goTo()` inlined in the bar handler | `zoomToWilaya()` helper reused by every view, with the rejection caught |
 | No selection clearing | Click on the background, click again on the selection, and a *Clear selection* button |
-| No distortion technique | Sarkar–Brown fisheye: circular on the ArcGIS markers, one-dimensional on the bar axis, and on both axes of the bubble chart, with radius and distortion sliders |
-| ~510 lines | ~1600 lines, still a single file |
+| No lens, no distortion technique | Two lens modes on the map (ArcGIS magnifying glass, Sarkar–Brown fisheye on the markers) plus a one-dimensional fisheye on the bar axis, with shared size and strength sliders |
+| Static layout | Force simulation in the bubble chart: no overlap, drag, and cursor repulsion |
+| ~510 lines | ~1650 lines, still a single file |
 
 ---
 
