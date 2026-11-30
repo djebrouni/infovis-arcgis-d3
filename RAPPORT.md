@@ -1,0 +1,410 @@
+# Practical Work — Interactive Geographic Data Visualization
+
+**Information Visualization — Master, ESI Algiers**
+Extending an ArcGIS Maps SDK + D3.js dashboard
+
+---
+
+## 1. What is submitted
+
+| File | Content |
+|---|---|
+| `ArcGIS_D3.html` | The complete application — HTML, CSS and JavaScript in a **single file**, as the subject requires |
+| `RAPPORT.md` | This report |
+| `STEP_BY_STEP.md` | The detailed construction log: every step, the code written and the reason for it |
+| `screenshots/` | Overview, linked selection, second indicator, fisheye lens (the previous version of the dashboard is kept in `screenshots/previous-version/`) |
+
+| Screenshot | What it shows |
+|---|---|
+| `01_dashboard.png` | The dashboard at load time: map + pie chart |
+| `02_selection_linked.png` | *Setif* selected from the pie chart: the map zooms and every view highlights it |
+| `03_barchart_switch.png` | The same slot after pressing *Bar chart* |
+| `04_bubble_chart.png` | The bubble chart: population against unemployment |
+| `05_fisheye_map.png`, `06_fisheye_map_detail.png` | The circular fisheye lens on the map markers |
+| `07_fisheye_barchart.png` | The one-dimensional fisheye on the bar chart |
+| `08_fisheye_bubble.png` | The fisheye stretching both axes of the bubble chart |
+
+**How to run.** Open the folder in Visual Studio Code and start `ArcGIS_D3.html` with
+*Live Server* (right click → *Open with Live Server*). An internet connection is required:
+the ArcGIS Maps SDK 5.2, the basemap and D3.js 7.9 are all loaded from their CDNs. No
+ArcGIS API key is needed — the `streets-vector` basemap is served without a token.
+
+**Views.** The dashboard holds an **ArcGIS map** on the left and, on the right, **one
+statistical chart at a time**, chosen with a three-button switch in the panel heading:
+
+| View | Question it answers |
+|---|---|
+| ArcGIS map (one coloured marker per wilaya) | *Where* is each wilaya? |
+| Pie chart (task 3) | What **share of the total population** does a wilaya represent? |
+| Bar chart (task 4) | How do the wilayas **rank** on the indicator chosen in the dropdown? |
+| Bubble chart | How do the **two indicators relate** to each other? |
+
+The three charts share the same slot: the switch shows one and removes the others from the
+page, so the reader is never asked to compare three different encodings of the same ten
+values at once.
+
+A **fisheye lens** (task 6) can be switched on under the map. It acts in three places, and
+nowhere by default:
+
+* on the **map**, it spreads and magnifies the markers under the cursor;
+* on the **bar chart**, it widens the bars under the cursor;
+* on the **bubble chart**, it stretches both axes around the cursor.
+
+---
+
+## 2. Task 1 — Extending the dataset
+
+Two wilayas were added to the eight supplied:
+
+| Wilaya | Longitude | Latitude | Population | Unemployment |
+|---|---|---|---|---|
+| Batna | 6.1741 | 35.5559 | 1.20 M | 15.5 % |
+| Ouargla | 5.3253 | 31.9497 | 0.55 M | 7.8 % |
+
+The coordinates are approximate city-centre positions. **The population and unemployment
+values are illustrative teaching data, not official statistics**, exactly like the eight
+original records; this is also stated in the footer of the page. No source is cited
+because no real figure is claimed.
+
+They were not chosen at random. The starter dataset described the coastal strip plus one
+Saharan wilaya; Batna adds the **eastern highlands (Aurès)** and Ouargla a **second
+Saharan point**. The map now samples the three bands of the country, which matters for a
+map whose purpose is to let the reader compare *regions*, and the two new records are also
+the two extremes of the unemployment indicator (15.5 % and 7.8 %), so the bar chart has a
+visible range to show.
+
+**Why ten and not twenty.** Every wilaya receives its own colour (task 2), and the course
+on perception states that only about eight to twelve hues stay reliably distinguishable.
+A twelfth or fifteenth wilaya would force either repeated colours or hues too close to
+tell apart, which would break the identity encoding the whole dashboard relies on. The
+size of the dataset is therefore a consequence of the encoding decision, not an arbitrary
+limit.
+
+---
+
+## 3. Task 2 — One colour per wilaya, shared by every view
+
+```js
+const color = d3.scaleOrdinal()
+  .domain(data.map(d => d.wilaya))
+  .range(d3.schemeTableau10);
+```
+
+A **single ordinal scale is the only source of colour in the page**. The ArcGIS marker
+(`color(d.wilaya)`), the pie slice (`color(d.data.wilaya)`), the bar (`color(d.wilaya)`),
+the bubble (`color(d.wilaya)`) and the legend swatch all call it, so a wilaya physically
+cannot end up with two different colours in two views. `d3.schemeTableau10` provides exactly ten categorical hues for ten wilayas, and
+it is a palette designed for categorical data (hues of comparable lightness, so no
+category looks "more important" than the others).
+
+**Colour encodes identity, not state.** The selected wilaya is marked by an **added**
+channel — a thicker, dark (`#11263c`) outline on the map marker, on the slice, on the bar
+and on the bubble — while the other items drop to 35 % opacity (45 % for the markers). A selected wilaya
+therefore keeps its own colour and stays recognisable in the other views, which would not
+be the case if selection repainted it in a single highlight colour (the starter file
+painted the selected bar orange, which destroyed the link with the map).
+
+---
+
+## 4. Task 3 — The population pie chart
+
+```js
+const pie = d3.pie().value(d => d.population).sort(null);
+const arc = d3.arc().innerRadius(0).outerRadius(110);
+const arcSelected = d3.arc().innerRadius(0).outerRadius(118);
+```
+
+* `.value(d => d.population)` makes the **angle** encode the population.
+* `.sort(null)` keeps the slices in dataset order, so the colour sequence around the
+  circle is stable from one reload to the next.
+* `arcSelected` is used only for the selected slice: it is drawn 8 px larger, the classic
+  "exploded slice", which adds a second cue on top of the dark outline.
+* Every slice has a `click` handler that calls `selectWilaya(d.data.wilaya)`.
+
+**Labels are written only where they fit**: name + percentage above 11 % of the total,
+percentage alone between 5 % and 11 %, nothing below 5 % — a thin slice would otherwise
+carry a text wider than itself. The exact value is always available in the tooltip.
+
+**Why the pie is bound to population and ignores the dropdown.** An angle encodes a *part
+of a whole*. Population is additive, so a share is meaningful: Algiers is 27 % of the
+population of the ten wilayas shown. Unemployment is a *rate*; the sum of ten rates is not
+a quantity, and a pie of rates would display percentages of nothing. The pie therefore
+answers one question only — *what share of the total does each wilaya represent* — and the
+dropdown deliberately does not drive it.
+
+---
+
+## 5. Task 4 — The bar chart
+
+The bar chart compares the wilayas on the indicator chosen in the dropdown. It uses:
+
+* `d3.scaleBand()` on the wilaya names, `d3.scaleLinear()` on the values, both redrawn
+  through a 450 ms transition when the indicator changes — the transition preserves
+  object constancy, so the reader can follow a given wilaya from one indicator to the
+  other;
+* **both axes labelled**: "Population (millions)" / "Unemployment (%)" on the vertical
+  axis, "Wilaya" on the horizontal one, and the panel title changes with the indicator;
+* **readable wilaya names**: rotated by 40°, so ten labels fit without overlapping;
+* the **value printed on top of every bar**, because a length alone cannot be read
+  exactly.
+
+The horizontal axis is drawn by hand (a baseline plus one `text` per wilaya) instead of
+`d3.axisBottom`, because the labels must follow the bars when the fisheye distortion of
+task 6 moves them.
+
+Position on a common scale is the most accurate magnitude channel, which is why the bar
+chart — not the pie — is the view meant for **comparing and ranking** wilayas. The pie is
+for part-of-whole, the bars for ranking: the two answer different questions on purpose,
+and that is why both are present.
+
+---
+
+## 6. Task 5 — Synchronizing the views
+
+A single state variable, `selectedWilaya`, is the source of truth, and one function
+propagates it everywhere:
+
+```js
+function updateSelection() {
+  // A: ArcGIS markers      -> rebuild the symbol (colour kept, outline + size changed)
+  // B: pie slices          -> .selected / .dimmed, exploded arc   (d.data.wilaya)
+  // C: bars and bubbles    -> .selected / .dimmed                 (d.wilaya)
+  // D: legend, banner and the names drawn on the map
+}
+```
+
+Every entry point calls `selectWilaya()`, which stores the name and calls
+`updateSelection()` exactly once:
+
+| Action | Result |
+|---|---|
+| Click a map marker | The chart on screen and the legend entry highlight (no zoom: the map is already there) |
+| Click a bar or its name | Marker and legend highlight, **the map zooms to the wilaya** |
+| Click a pie slice | Marker and legend highlight, the map zooms |
+| Click a bubble | Marker and legend highlight, the map zooms |
+| Click a legend entry | Same as above |
+| Click the map background, the *Clear selection* button, or the selected item again | Selection cleared everywhere |
+
+`zoomToWilaya(name)` is a separate helper: the starter file had the `view.goTo()` call
+inlined inside the bar click handler, so the pie chart, the bubble chart and the legend
+could not have reused it. The promise returned by `goTo()` is caught, because ArcGIS rejects it
+when the user interrupts the animation and an uncaught rejection would appear in the
+console.
+
+The dropdown and the selection are **independent states**: changing the indicator keeps
+the current selection, so a wilaya can be followed from one indicator to the other. Batna,
+for instance, is the third most populated wilaya of the set but has the highest
+unemployment rate of the ten — a comparison that only works if the selection survives the
+switch.
+
+---
+
+## 7. The chart switch — one chart at a time
+
+The three statistical views share one slot of the dashboard and are chosen with a
+three-button segmented control in the panel heading (*Pie chart* / *Bar chart* /
+*Bubble chart*):
+
+```js
+function showChart(which) {
+  currentChart = which;
+  pieContainer.classList.toggle("hidden", which !== "pie");
+  chartContainer.classList.toggle("hidden", which !== "bar");
+  bubbleContainer.classList.toggle("hidden", which !== "bubble");
+  // ... active button, heading, hint, then updateSelection()
+}
+```
+
+**Why a switch rather than three charts side by side.** Three charts of ten values,
+visible at the same time, cost the reader a *visual search* before every comparison,
+and two of them would always be answering a question that was not asked. One chart at a
+time keeps a single question on screen; the switch makes the change of question explicit,
+and the selection and the indicator both survive it, so nothing is lost on the way.
+
+The **title and the subtitle of the panel change with the chart**, so the view always says
+what it shows, and the **legend stays under the chart** whatever is displayed — it is the
+colour key of the whole dashboard and a fourth way of selecting a wilaya.
+
+### The bubble chart
+
+```js
+const bubbleX = d3.scaleLinear().domain([0, max(population) * 1.15]);
+const bubbleY = d3.scaleLinear().domain([min(unemployment) - 2, max(unemployment) + 2]);
+const bubbleR = d3.scaleSqrt().range([7, 34]);   // AREA proportional to the value
+```
+
+* horizontal position = population, vertical position = unemployment, **area** = the
+  indicator chosen in the dropdown, colour = wilaya;
+* the radius uses `scaleSqrt`, because the eye reads the **area** of a disc, not its
+  radius: a `scaleLinear` on the radius would show a value four times too large for a
+  doubled quantity;
+* a light grid lets a bubble be traced back to both axes, and every bubble carries a
+  tooltip with the two exact values.
+
+It is the only view that shows the **relation** between the two indicators: the pie answers
+a part-of-whole question, the bar chart a ranking question, the bubble chart a
+*correlation* question. On this teaching dataset it shows that the relation is weak —
+Batna is only the third wilaya by population but the first by unemployment, while Algiers
+is three times larger than anyone else with a middling rate.
+
+---
+
+## 8. Task 6 — The fisheye lens
+
+The ten markers are not evenly spread: five of them sit along the coast, a few pixels
+apart at the initial zoom. Zooming in separates them but pushes Ghardaia and Ouargla off
+the screen — the classic **focus + context** problem. A fisheye lens solves it without
+losing the context, and the same algorithm serves the two crowded charts.
+
+### 8.1 The algorithm
+
+The implementation is the **Sarkar & Brown circular fisheye** (1992), the same algorithm
+as the `d3.fisheye` plugin used in the force-graph lab. It was ported into the file by
+hand because the application must stay in a single HTML file and because the plugin
+targets D3 v3 (`d3.rebind`, which no longer exists in v7).
+
+```js
+function fisheye(d) {
+  const dx = d.x - focus[0], dy = d.y - focus[1];
+  const dd = Math.sqrt(dx * dx + dy * dy);
+  if (!dd || dd >= radius) return { x: d.x, y: d.y, z: dd >= radius ? 1 : 10 };
+  const k = k0 * (1 - Math.exp(-dd * k1)) / dd * 0.75 + 0.25;
+  return { x: focus[0] + dx * k, y: focus[1] + dy * k, z: Math.min(k, 10) };
+}
+// with k0 = e^D / (e^D - 1) * R  and  k1 = D / R
+```
+
+Reading of the formula:
+
+* `R` (radius) is the size of the lens, `D` (distortion) its strength; both are exposed as
+  sliders, so the effect can be demonstrated and tuned (defaults: R = 190 px, D = 5).
+* Outside the radius nothing moves (`k = 1`): the **context is preserved exactly**.
+* Inside, a point is pushed **away from the focus** along the line that joins it to the
+  focus — the direction, and therefore the topology of the neighbourhood, is preserved.
+  Only the distance is distorted, through the saturating function `(1 - e^{-dd·k1})/dd`,
+  which spreads the points closest to the focus the most.
+* `z` is the local magnification factor.
+
+### 8.2 On the map: the lens moves the ArcGIS markers themselves
+
+The lens does not act on a drawing placed over the map: it acts on the **real ArcGIS
+graphics**. For every wilaya, the true geographic position is projected to pixels with
+`view.toScreen()`, distorted, converted back to map coordinates with `view.toMap()` and
+assigned to the graphic; the symbol is rebuilt with a size multiplied by the local
+magnification (up to **3.4×**, so the markers under the cursor are genuinely zoomed in):
+
+```js
+const distorted = lens({ x: x0, y: y0 });
+marker.geometry = view.toMap({ x: distorted.x, y: distorted.y });
+marker.symbol = createMarkerSymbol(d, isSelected, magnification);
+```
+
+A displaced marker is a lie about geography, so three things are drawn in a thin SVG
+overlay above the view, and they are the only things that overlay still draws:
+
+* a **small hollow circle** at the true position of every displaced marker;
+* a **dashed leader line** from that true position to the magnified marker;
+* a **dashed circle** showing the boundary of the lens, so the reader knows which part of
+  the map is distorted and which is not.
+
+The name of a wilaya appears under its marker as soon as the lens magnifies it, and
+disappears when the lens leaves — labels are a detail given on demand, not a permanent
+layer over the basemap.
+
+### 8.3 On the bar chart: a one-dimensional lens
+
+The `scale` variant of the algorithm is applied to the horizontal axis:
+
+```js
+function fisheye1d(x, focusX, D, min, max) {
+  const left = x < focusX;
+  const m = left ? focusX - min : max - focusX;
+  return (left ? -1 : 1) * m * (D + 1) / (D + (m / Math.abs(x - focusX))) + focusX;
+}
+```
+
+It maps `[0, innerWidth]` onto itself: the bars under the cursor widen, the others are
+compressed, and the total width is unchanged — ten bars stay on screen. The width of a bar
+is `0.78 × min(distance to the left neighbour, distance to the right neighbour)`, which
+guarantees that two bars can never overlap. The value printed above a bar is hidden when
+the bar becomes narrower than 24 px, and a compressed name fades to 30 % opacity, because
+an unreadable label is worse than no label.
+
+### 8.4 On the bubble chart: the two axes are stretched
+
+In a scatter plot the **position is the data**, so moving a bubble freely — or enlarging
+it, since its area encodes a value — would corrupt what the chart says. The lens is
+therefore applied to the **two axes** (the one-dimensional variant, once horizontally and
+once vertically), and the grid lines and the tick labels are distorted with them:
+
+```js
+x = fisheye1d(bubbleX(d.population),   focusX, 3, 0, bubbleInnerW);
+y = fisheye1d(bubbleY(d.unemployment), focusY, 3, 0, bubbleInnerH);
+```
+
+Every bubble therefore stays exactly on its own gridline, its radius is never touched, and
+the reader can still read a value off the stretched axis. Only the *space between* the
+bubbles changes, which is precisely what the crowded lower-left corner needs.
+
+### 8.5 Why the lens is optional
+
+A permanent distortion would make the charts impossible to read quantitatively and the map
+geographically false. The checkbox is **off by default**, it governs the three views at
+once, and switching it off restores all of them instead of leaving the last distortion
+frozen on screen.
+
+---
+
+## 9. Relation to the course
+
+The dashboard is a small **coordinated multiple views** system and follows Shneiderman's
+mantra:
+
+* **Overview first** — the map gives the spatial distribution (*where*); the pie gives the
+  structure of the whole; the bar chart gives the ranking; the bubble chart gives the
+  relation between the two indicators.
+* **Zoom and filter** — zoom and pan on the map, the fisheye lens as a focus+context
+  alternative to zooming, selection that dims everything else, indicator switch.
+* **Details on demand** — tooltips on the slices, the bars and the bubbles, an ArcGIS
+  popup on the markers, names that appear under the magnified markers, and a banner that
+  recalls both indicators for the selected wilaya.
+
+In **Peuquet's triad**, the application covers **Where** (the ArcGIS map) and **What** (the
+two indicators, in the three charts). The **When** component is absent:
+the dataset has no temporal dimension. Adding one year per record would be the natural
+next step and would turn the dashboard into a genuinely spatio-temporal visualization.
+
+Marks and channels used:
+
+| Data | Type | Mark | Channel |
+|---|---|---|---|
+| Wilaya | Categorical | Point / slice / bar / bubble | Colour hue |
+| Position | Spatial | Point | Geographic position (longitude, latitude) |
+| Indicator | Quantitative | Bar | Length on a common scale |
+| Population share | Part of a whole | Slice | Angle |
+| Population and unemployment | Quantitative ×2 | Bubble | Position on two axes |
+| Current indicator | Quantitative | Bubble | Area (`scaleSqrt`) |
+| Magnification | Interaction state | Marker | Size + displacement (fisheye) |
+| Selection | Binary state | All views | Outline width + dimming of the others |
+
+The fisheye belongs to the **distortion-based focus + context** family of the course:
+instead of replacing the overview with a detail view (zoom), it deforms the space so that
+detail and context coexist in the same image. Its known cost is that positions become
+false, which is why the leader lines, the lens outline and the opt-out checkbox are part
+of the design and not decoration.
+
+---
+
+## 10. Known limits
+
+* While the lens is on, the markers are **not** at their true geographic position; the
+  hollow circles and the leader lines mitigate this, they do not cancel it.
+* The subject's task 6 asks for a bar chart drawn *inside* the map. That version was built
+  first — one two-bar glyph per wilaya in an SVG overlay — and then removed on request,
+  because the glyphs cluttered the coast. The map now carries plain coloured markers, and
+  the two indicators are compared in the bar chart and in the bubble chart instead.
+* Only one chart is visible at a time, so a direct visual comparison between, say, the pie
+  and the bubble chart requires switching back and forth.
+* The values are illustrative; no conclusion about Algeria should be drawn from this page.
+* The whole application depends on three CDNs; without a network connection the page
+  stays empty.
