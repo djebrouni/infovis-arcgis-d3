@@ -547,8 +547,36 @@ marker.symbol   = createMarkerSymbol(d, isSelected, k);
   is genuinely zoomed in, while the outline only grows up to 1.6× (a stroke that scales
   with the marker looks heavy).
 
+**The most magnified marker becomes a loupe.** The `Magnifying glass` mode and the
+fisheye are not two separate worlds: in fisheye mode, the marker that is magnified the
+most — the one under the cursor — is turned into a magnifying glass over its own area.
+
+```js
+view.magnifier.position = { x: lensDisc.x0, y: lensDisc.y0 };
+view.magnifier.offset   = { x: lensDisc.x - lensDisc.x0,
+                            y: lensDisc.y - lensDisc.y0 };
+view.magnifier.size     = Math.round(34 + 20 * k);
+view.magnifier.overlayEnabled = false;      // our own coloured ring replaces the frame
+```
+
+The semantics of the two properties were established with a throwaway test page rather
+than guessed: with `position = (450, 300)` and `offset = (200, 0)`, the disc appears at
+**(650, 300)** and shows what is at **(450, 300)**. So the magnifier **magnifies
+`position` and draws at `position + offset`** — exactly what is needed here, since the
+disc must show the wilaya's true surroundings while sitting where the fisheye pushed its
+marker. (The first implementation assumed the opposite and produced a ring with a plain,
+unmagnified map inside it.)
+
+Two consequences handled in the code:
+
+* the marker that plays the lens gets a **fully transparent symbol**
+  (`createMarkerSymbol(..., isLens = true)`), because it sits at the point being
+  magnified and would otherwise fill its own lens;
+* the coloured rim and its white halo are drawn by the **SVG overlay**, which is above the
+  magnifier, so the reader still sees which wilaya the lens belongs to.
+
 A displaced marker is a lie about geography, so a thin SVG overlay above the view draws
-three things, and nothing else:
+three things besides that rim:
 
 1. a **small hollow circle** at the true position of each displaced marker;
 2. a **dashed leader line** from that true position to the magnified marker;

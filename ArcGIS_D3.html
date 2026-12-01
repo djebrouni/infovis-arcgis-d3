@@ -232,6 +232,18 @@
       opacity: 0.5;
     }
 
+    .lens-halo {
+      fill: none;
+      stroke: #ffffff;
+      stroke-width: 5;
+      opacity: 0.95;
+    }
+
+    .lens-rim {
+      fill: none;
+      stroke-width: 3.5;
+    }
+
     .lens-ring {
       fill: none;
       stroke: #087e8b;
@@ -711,7 +723,19 @@
     // selected one gets a thicker, dark outline instead of a new
     // colour, so its identity colour is never lost.
     // `scale` is the magnification given by the fisheye lens (1 = no lens).
-    function createMarkerSymbol(d, isSelected, scale) {
+    // `isLens` marks the wilaya whose magnified disc is currently acting
+    // as a magnifying glass: its own marker must disappear, otherwise it
+    // would be magnified inside its own lens and hide the map.
+    function createMarkerSymbol(d, isSelected, scale, isLens) {
+      if (isLens) {
+        return new SimpleMarkerSymbol({
+          style: "circle",
+          color: [0, 0, 0, 0],
+          size: 1,
+          outline: { color: [0, 0, 0, 0], width: 0 }
+        });
+      }
+
       const k = scale || 1;
       const base = isSelected ? 15 : 10;
 
@@ -775,6 +799,7 @@
     const homeLayer = overlay.append("g").attr("class", "home-layer");
     const leaderLayer = overlay.append("g").attr("class", "leader-layer");
     const lensLayer = overlay.append("g").attr("class", "lens-layer");
+    const ringLayer = overlay.append("g").attr("class", "ring-layer");
     const labelLayer = overlay.append("g").attr("class", "label-layer");
 
     // Largest magnification applied to a marker.
@@ -852,6 +877,11 @@
     // Magnification currently applied to each marker (1 = none).
     const magnificationByWilaya = new Map(data.map(d => [d.wilaya, 1]));
 
+    // In fisheye mode, the most magnified marker becomes a magnifying
+    // glass over its own area: this holds its name and its geometry.
+    let lensWilaya = null;
+    let lensDisc = null;   // { x, y, x0, y0, size, wilaya }
+
     const lensModeSelect = document.getElementById("lensMode");
     const fisheyeRadius = document.getElementById("fisheyeRadius");
     const fisheyeRadiusValue = document.getElementById("fisheyeRadiusValue");
@@ -865,15 +895,42 @@
     function updateMagnifier() {
       if (!view || !view.magnifier) return;
 
+      const factor = 1 + lens.distortion() / 4;   // 1.25x to 3.25x
+
       if (lensMode === "loupe" && lensFocus) {
+        // Plain magnifying glass: a disc that follows the cursor.
         view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };
+        view.magnifier.offset = { x: 0, y: 0 };
         view.magnifier.size = lens.radius();
-        view.magnifier.factor = 1 + lens.distortion() / 4;   // 1.25x to 3.25x
+        view.magnifier.factor = factor;
+        view.magnifier.overlayEnabled = true;
         view.magnifier.visible = true;
-      } else {
-        view.magnifier.visible = false;
-        view.magnifier.position = null;
+        return;
       }
+
+      if (lensMode === "fisheye" && lensDisc) {
+        // The magnified marker IS the magnifying glass: the disc shows
+        // the map around the TRUE position of the wilaya (position),
+        // while being drawn where the fisheye pushed the marker
+        // (position + offset).
+        // The ArcGIS magnifier magnifies what is at `position` and
+        // DRAWS the disc at `position + offset`. The disc is therefore
+        // asked to magnify the true location of the wilaya, and to
+        // appear where the fisheye pushed its marker.
+        view.magnifier.position = { x: lensDisc.x0, y: lensDisc.y0 };
+        view.magnifier.offset = {
+          x: lensDisc.x - lensDisc.x0,
+          y: lensDisc.y - lensDisc.y0
+        };
+        view.magnifier.size = lensDisc.size;
+        view.magnifier.factor = factor;
+        view.magnifier.overlayEnabled = false;   // our own ring is drawn on top
+        view.magnifier.visible = true;
+        return;
+      }
+
+      view.magnifier.visible = false;
+      view.magnifier.position = null;
     }
 
     lensModeSelect.addEventListener("change", function (event) {
@@ -962,6 +1019,29 @@
         return { d: d, x0: x0, y0: y0, x: x, y: y, k: k, moved: Math.hypot(x - x0, y - y0) > 3 };
       });
 
+      // --- which marker becomes the magnifying glass? ---
+      // The most magnified one, that is the one closest to the cursor.
+      lensWilaya = null;
+      lensDisc = null;
+
+      if (lensActive) {
+        const focused = items.reduce(
+          (best, it) => (!best || it.k > best.k ? it : best), null);
+
+        if (focused && focused.k > 1.3) {
+          lensWilaya = focused.d.wilaya;
+          lensDisc = {
+            wilaya: focused.d.wilaya,
+            x: focused.x,
+            y: focused.y,
+            x0: focused.x0,
+            y0: focused.y0,
+            // the disc grows with the local magnification
+            size: Math.round(34 + 20 * focused.k)
+          };
+        }
+      }
+
       // --- the markers themselves are moved and magnified ---
       items.forEach(function (it) {
         const marker = graphicByWilaya.get(it.d.wilaya);
@@ -980,6 +1060,7 @@
       });
 
       refreshMarkerSymbols();
+      updateMagnifier();
 
       // --- the lens outline, so the reader sees the distorted area ---
       lensLayer.selectAll("circle")
@@ -1010,6 +1091,26 @@
         .attr("x2", it => it.x)
         .attr("y2", it => it.y);
 
+      // --- the ring around the magnifying disc, drawn above it ---
+      const ringData = lensDisc ? [lensDisc] : [];
+
+      ringLayer.selectAll("circle.lens-halo")
+        .data(ringData)
+        .join("circle")
+        .attr("class", "lens-halo")
+        .attr("cx", disc => disc.x)
+        .attr("cy", disc => disc.y)
+        .attr("r", disc => disc.size / 2 + 2);
+
+      ringLayer.selectAll("circle.lens-rim")
+        .data(ringData)
+        .join("circle")
+        .attr("class", "lens-rim")
+        .attr("cx", disc => disc.x)
+        .attr("cy", disc => disc.y)
+        .attr("r", disc => disc.size / 2)
+        .attr("stroke", disc => color(disc.wilaya));
+
       // --- names: only the selected wilaya and the magnified ones ---
       const labelled = items.filter(
         it => it.d.wilaya === selectedWilaya || it.k > 1.25
@@ -1020,7 +1121,12 @@
         .join("text")
         .attr("class", "map-label")
         .attr("x", it => it.x)
-        .attr("y", it => it.y + 10 + (it.k * 10) / 2)
+        .attr("y", function (it) {
+          if (lensDisc && it.d.wilaya === lensDisc.wilaya) {
+            return it.y + lensDisc.size / 2 + 14;   // under the lens disc
+          }
+          return it.y + 10 + (it.k * 10) / 2;
+        })
         .text(it => it.d.wilaya);
     }
 
@@ -1034,7 +1140,8 @@
         marker.symbol = createMarkerSymbol(
           d,
           d.wilaya === selectedWilaya,
-          magnificationByWilaya.get(d.wilaya) || 1
+          magnificationByWilaya.get(d.wilaya) || 1,
+          d.wilaya === lensWilaya
         );
       });
     }
@@ -1731,6 +1838,7 @@
 
       // --- A: the ArcGIS markers (colour kept, outline and size changed) ---
       refreshMarkerSymbols();
+      updateMagnifier();
 
       // --- B: the pie slices (the datum is d.data.wilaya) ---
       slices

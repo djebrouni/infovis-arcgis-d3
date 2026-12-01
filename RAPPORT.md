@@ -316,7 +316,7 @@ answers to it, chosen in a dropdown under the map:
 | Mode | What it does | What it costs |
 |---|---|---|
 | **Magnifying glass** | `view.magnifier`: a circle that follows the cursor and renders the map enlarged (1.25× to 3.25×) inside it | nothing is distorted, but the magnified disc **covers** the context it sits on |
-| **Fisheye** | the Sarkar & Brown distortion applied to the markers: they are pushed apart and enlarged near the cursor | nothing is hidden, but the displaced markers are **no longer at their true position** |
+| **Fisheye** | the Sarkar & Brown distortion applied to the markers: they are pushed apart and enlarged near the cursor, and **the most magnified marker becomes a magnifying glass over its own area** | nothing is hidden, but the displaced markers are **no longer at their true position** |
 
 The two are deliberately both present: they are the *overlay* and the *distortion* answers
 to the same problem, and the dropdown lets the reader compare them on the same data. The
@@ -391,6 +391,28 @@ overlay above the view, and they are the only things that overlay still draws:
 The name of a wilaya appears under its marker as soon as the lens magnifies it, and
 disappears when the lens leaves — labels are a detail given on demand, not a permanent
 layer over the basemap.
+
+**The magnified marker is itself a magnifying glass.** A disc of flat colour grows under
+the cursor but says nothing more than a small one; so the marker that the fisheye
+magnifies the most — the one nearest the cursor — is turned into a loupe:
+
+```js
+view.magnifier.position = { x: lensDisc.x0, y: lensDisc.y0 };   // what is magnified
+view.magnifier.offset   = { x: lensDisc.x - lensDisc.x0,        // where it is drawn
+                            y: lensDisc.y - lensDisc.y0 };
+view.magnifier.size     = 34 + 20 * k;
+```
+
+The ArcGIS magnifier magnifies what is at `position` and draws the disc at
+`position + offset`. The two are used against each other here: the disc is asked to
+magnify the **true** location of the wilaya while appearing **where the fisheye pushed
+its marker**. The marker's own symbol is made transparent for as long as it plays that
+role — otherwise it would be magnified inside its own lens and hide the map — and a ring
+in the colour of the wilaya is drawn over the disc by the SVG overlay, so the reader still
+knows whose lens it is. The dashed leader line continues to point at the true position.
+
+Only one marker can be the lens at a time, because the ArcGIS view carries a single
+magnifier; that is also the right number, since the eye only reads one focus.
 
 ### 8.4 On the bar chart: a one-dimensional lens
 
