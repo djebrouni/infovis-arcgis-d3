@@ -23,7 +23,8 @@ Extending an ArcGIS Maps SDK + D3.js dashboard
 | `05_magnifier_lens.png` | The magnifying glass following the cursor on the map |
 | `06_fisheye_map.png`, `07_fisheye_map_detail.png` | The circular fisheye spreading the coastal markers |
 | `08_fisheye_barchart.png` | The one-dimensional fisheye on the bar chart |
-| `09_bubble_force.png` | The bubble chart after the force simulation has separated the bubbles |
+| `09_bubble_network.png` | The bubble network, with the links of the hovered wilaya lit up |
+| `10_bubble_selected.png` | A wilaya selected from the network |
 
 **How to run.** Open the folder in Visual Studio Code and start `ArcGIS_D3.html` with
 *Live Server* (right click → *Open with Live Server*). An internet connection is required:
@@ -38,7 +39,7 @@ statistical chart at a time**, chosen with a three-button switch in the panel he
 | ArcGIS map (one coloured marker per wilaya) | *Where* is each wilaya? |
 | Pie chart (task 3) | What **share of the total population** does a wilaya represent? |
 | Bar chart (task 4) | How do the wilayas **rank** on the indicator chosen in the dropdown? |
-| Bubble chart | How do the **two indicators relate** to each other? |
+| Bubble network | Which wilayas **resemble each other** on the two indicators? |
 
 The three charts share the same slot: the switch shows one and removes the others from the
 page, so the reader is never asked to compare three different encodings of the same ten
@@ -230,52 +231,78 @@ The **title and the subtitle of the panel change with the chart**, so the view a
 what it shows, and the **legend stays under the chart** whatever is displayed — it is the
 colour key of the whole dashboard and a fourth way of selecting a wilaya.
 
-### The bubble chart
+### The bubble chart — a force-directed network
+
+The third view is a **force-directed graph**, built on the model of the *Topic Modeling*
+notebook by **@alibor** on Observable (nodes dragged with `d3.drag`, links whose width
+carries a similarity, hovering a node to light up its edges). Here:
+
+* a **node** is a wilaya; its **area** is the indicator chosen in the dropdown
+  (`d3.scaleSqrt`, because the eye reads the area of a disc, not its radius);
+* its **colour** is the colour of the wilaya, the same as everywhere else;
+* a **link** joins two wilayas whose **profile is close**, and the thicker it is, the more
+  alike they are.
+
+**How the network is built.** Population is in millions, unemployment in percent; before
+anything can be compared the two must be put on the same footing, so each is rescaled to
+`[0, 1]`. The similarity of two wilayas is then one minus their normalised distance:
 
 ```js
-const bubbleX = d3.scaleLinear().domain([0, max(population) * 1.15]);
-const bubbleY = d3.scaleLinear().domain([min(unemployment) - 2, max(unemployment) + 2]);
-const bubbleR = d3.scaleSqrt().range([7, 34]);   // AREA proportional to the value
+function similarity(a, b) {
+  const dx = normPopulation(a.population) - normPopulation(b.population);
+  const dy = normUnemployment(a.unemployment) - normUnemployment(b.unemployment);
+  return 1 - Math.sqrt(dx * dx + dy * dy) / Math.SQRT2;
+}
 ```
 
-* horizontal position = population, vertical position = unemployment, **area** = the
-  indicator chosen in the dropdown, colour = wilaya;
-* the radius uses `scaleSqrt`, because the eye reads the **area** of a disc, not its
-  radius: a `scaleLinear` on the radius would show a value four times too large for a
-  doubled quantity;
-* a light grid lets a bubble be traced back to both axes, and every bubble carries a
-  tooltip with the two exact values.
+Every wilaya keeps a link to its **two closest neighbours**; the union of those pairs is
+the graph. A threshold on the similarity was rejected: it leaves isolated nodes when a
+wilaya resembles nobody (Algiers), and a node with no link says nothing. "Two neighbours
+each" guarantees that every wilaya is in the network and keeps the picture readable
+(13 links for 10 wilayas).
 
-**The bubbles are placed by a force simulation.** On the raw coordinates, six of the ten
-wilayas overlap in the lower left corner of the plot. Instead of accepting the occlusion
-or jittering the points, the layout is given to `d3.forceSimulation`:
+**The forces.**
 
 ```js
 d3.forceSimulation(bubbleNodes)
-  .force("x", d3.forceX(n => bubbleX(n.d.population)).strength(0.22))
-  .force("y", d3.forceY(n => bubbleY(n.d.unemployment)).strength(0.22))
-  .force("collide", d3.forceCollide(n => bubbleRadius(n) + 2).strength(0.85))
-  .force("pointer", pointerRepulsion);
+  .force("link", d3.forceLink(bubbleLinks).id(n => n.d.wilaya)
+     .distance(l => 48 + (1 - l.value) * 120).strength(0.45))
+  .force("charge", d3.forceManyBody().strength(-130).distanceMax(240))
+  .force("x", d3.forceX(width / 2).strength(0.06))
+  .force("y", d3.forceY(height / 2).strength(0.09))
+  .force("collide", d3.forceCollide(n => bubbleRadius(n) + 10).strength(1))
+  .force("center", d3.forceCenter(width / 2, height / 2).strength(0.5));
 ```
 
-* `forceX` / `forceY` pull every bubble towards the position its two values give it, so
-  the chart keeps its meaning;
-* `forceCollide` forbids two bubbles from overlapping;
-* the equilibrium between the two is a **bubble chart with no occlusion**: a bubble sits
-  as close to its true coordinates as its neighbours allow;
-* a custom force pushes the bubbles away from the cursor, and a `d3.drag` behaviour lets
-  the reader grab one and move it — when it is released, the forces pull it back. Touching
-  the cloud is the cheapest way to find out what is hidden behind a big bubble.
+The **length of a link is the dissimilarity**: two wilayas that resemble each other are
+pulled close, two that do not are pushed apart — the distance in the picture is therefore
+readable, not decorative. `forceCollide` forbids two bubbles from overlapping,
+`forceManyBody` with a limited range keeps the graph from exploding, and the weak `x`/`y`
+forces plus `forceCenter` keep it inside the panel.
 
-The price is explicit: a bubble is **near** its exact position, not exactly on it. This is
-the usual trade of a force-directed layout, and it is acceptable here because the exact
-figures are one hover away, while occlusion hides a wilaya completely.
+**The interaction is the point.**
 
-It is the only view that shows the **relation** between the two indicators: the pie answers
-a part-of-whole question, the bar chart a ranking question, the bubble chart a
-*correlation* question. On this teaching dataset it shows that the relation is weak —
-Batna is only the third wilaya by population but the first by unemployment, while Algiers
-is three times larger than anyone else with a middling rate.
+* **Drag** — `d3.drag` fixes `fx`/`fy` while a bubble is held and releases them afterwards,
+  exactly as in the notebook: pulling one wilaya drags its neighbours and reveals which
+  ones are really attached to it.
+* **Hover** — the links of the bubble under the cursor turn dark and the others fade, so a
+  single wilaya's neighbourhood can be read out of a graph of thirteen edges.
+* **Click** — selects the wilaya in every other view and zooms the map to it; the selected
+  wilaya keeps its links lit permanently.
+* `clickDistance(4)` keeps a drag of a few pixels from being read as a click, which would
+  select a wilaya by accident.
+
+What it shows on this dataset: Algiers is the **outlier** — it sits at the end of the
+network, attached to the rest by long links, because no other wilaya has anything like its
+population. Ghardaia, Ouargla and Annaba form a tight group of small wilayas with low
+unemployment, while Batna, Tlemcen and Constantine cluster around high unemployment. That
+grouping is invisible in the pie and in the bar chart, which rank the wilayas on one
+indicator at a time.
+
+**What it costs.** A force layout has no axes: a position in the picture is a *relative*
+statement ("close to" , "far from"), never a readable value. The exact figures stay in the
+tooltip, in the bar chart and in the banner — which is why this view is one of three, and
+not the only one.
 
 ---
 
@@ -384,14 +411,14 @@ guarantees that two bars can never overlap. The value printed above a bar is hid
 the bar becomes narrower than 24 px, and a compressed name fades to 30 % opacity, because
 an unreadable label is worse than no label.
 
-### 8.5 Why the bubble chart does not use the lens
+### 8.5 Why the bubble network does not use the lens
 
-The lens was tried there and removed. In a scatter plot the **position is the data** and
-the **area is a value**: a bubble moved by a lens no longer sits on its gridline, and a
-bubble magnified by a lens announces a quantity it does not have. The crowding of the
-bubble chart is therefore handled by the force simulation described in section 7, which
-separates the bubbles *and* keeps every one of them as close as possible to the position
-its values give it.
+The lens was tried there, on two different versions of the view, and removed both times.
+On the earlier scatter plot it was simply wrong: the **position is the data** and the
+**area is a value**, so a bubble moved or enlarged by a lens announces something it is
+not. On the network, the simulation already does the decluttering — `forceCollide`
+guarantees that no two bubbles overlap — and the reader can pull any node aside with the
+mouse, which is a more direct answer than a lens.
 
 ### 8.6 Why the lens is optional
 
@@ -429,7 +456,7 @@ Marks and channels used:
 | Position | Spatial | Point | Geographic position (longitude, latitude) |
 | Indicator | Quantitative | Bar | Length on a common scale |
 | Population share | Part of a whole | Slice | Angle |
-| Population and unemployment | Quantitative ×2 | Bubble | Position on two axes |
+| Similarity of two wilayas | Quantitative | Link | Thickness + length (force layout) |
 | Current indicator | Quantitative | Bubble | Area (`scaleSqrt`) |
 | Magnification | Interaction state | Marker | Size + displacement (fisheye) or magnified disc (loupe) |
 | Selection | Binary state | All views | Outline width + dimming of the others |
@@ -447,8 +474,8 @@ of the design and not decoration.
 * In **fisheye** mode the markers are **not** at their true geographic position; the hollow
   circles and the leader lines mitigate this, they do not cancel it. In **magnifying
   glass** mode nothing moves, but the disc hides the part of the map it covers.
-* In the bubble chart the force simulation places a bubble *near*, not exactly on, its
-  coordinates.
+* The bubble network has no axes: it shows *who resembles whom*, not how much. The
+  layout also changes slightly from one run to the next, as every force layout does.
 * The subject's task 6 asks for a bar chart drawn *inside* the map. That version was built
   first — one two-bar glyph per wilaya in an SVG overlay — and then removed on request,
   because the glyphs cluttered the coast. The map now carries plain coloured markers, and

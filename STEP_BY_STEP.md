@@ -319,84 +319,109 @@ function showChart(which) {
 * The selection and the indicator are **independent of the switch**, so a wilaya can be
   followed from one chart to another.
 
-### 6.2 The bubble chart
+### 6.2 The bubble chart: a force-directed network
 
-```js
-const bubbleX = d3.scaleLinear().domain([0, max(population) * 1.15]);
-const bubbleY = d3.scaleLinear().domain([min(unemployment) - 2, max(unemployment) + 2]);
-const bubbleR = d3.scaleSqrt().range([7, 34]);
-```
+The third view went through three versions. It is worth writing down why, because the
+reasoning is the interesting part.
 
-| Decision | Reason |
-|---|---|
-| x = population, y = unemployment | this is the only view that shows the **relation** between the two indicators; the pie answers a part-of-whole question and the bar chart a ranking question |
-| area ∝ the indicator chosen in the dropdown | the dropdown keeps its meaning in every view; the chart emphasises the indicator currently being studied |
-| `scaleSqrt` for the radius | we perceive the **area** of a disc. With a linear radius, a value twice as large would look four times as large — the single most common mistake in bubble charts |
-| `range([7, 34])` | a floor of 7 px keeps the smallest wilaya clickable; a ceiling of 34 px keeps Algiers from covering its neighbours |
-| `fill-opacity: 0.78` | bubbles overlap in the lower left corner; a semi-transparent fill lets the reader see what is behind |
-| Y domain not starting at zero | unemployment varies between 7.8 % and 15.5 %; starting the axis at zero would squeeze all ten bubbles into the top third of the plot. The bar chart, whose channel is *length*, does start at zero — a length must be read from zero, a position must not |
-| A light grid | a position on two axes cannot be read without one |
-| Name above each bubble + tooltip | ten labels fit; the tooltip gives the two exact values |
-
-What it shows on this dataset: the relation between size and unemployment is weak. Batna
-is only third by population but first by unemployment (15.5 %), while Algiers, three times
-larger than anyone else, sits in the middle of the range. That statement cannot be made
-with the pie, nor with a single bar chart.
-
-### 6.3 The force layout of the bubbles
-
-On the raw coordinates, six of the ten bubbles overlap in the lower left corner. The
-layout is therefore given to a **force simulation**:
-
-```js
-const bubbleSim = d3.forceSimulation(bubbleNodes)
-  .force("x", d3.forceX(n => bubbleX(n.d.population)).strength(0.22))
-  .force("y", d3.forceY(n => bubbleY(n.d.unemployment)).strength(0.22))
-  .force("collide", d3.forceCollide(n => bubbleRadius(n) + 2).strength(0.85))
-  .force("pointer", pointerRepulsion)
-  .on("tick", renderBubbles);
-```
-
-| Force | Role | Why that strength |
+| Version | What it was | Why it was replaced |
 |---|---|---|
-| `forceX` / `forceY` | pull each bubble towards the position of its two values | 0.22 is strong enough to keep the chart truthful, weak enough to let collisions work |
-| `forceCollide` | forbid two bubbles from overlapping | radius + 2 px, so a thin gap always separates two touching bubbles |
-| `pointerRepulsion` (custom) | push the bubbles away from the cursor | reach of 110 px; the impulse decreases linearly with the distance |
+| 1 | A scatter plot: x = population, y = unemployment, area = the chosen indicator | six of the ten bubbles overlapped in the lower left corner |
+| 2 | The same, with a fisheye on the two axes | correct, but a lens only helps while the cursor is in the right place |
+| 3 (final) | A **force-directed network**, modelled on the *Topic Modeling* notebook of **@alibor** on Observable | — |
+
+The notebook draws a word2vec graph: a node per topic and per word, `d3.forceLink` for the
+similarities, `forceManyBody` for the repulsion, `d3.drag` to pull a node around, and a
+`mouseover` that thickens the links leaving the hovered node. The same four ingredients
+are used here, with wilayas instead of words.
+
+#### Building the graph
+
+Population is in millions and unemployment in percent, so the two are first rescaled to
+`[0, 1]` — otherwise the distance between two wilayas would be nothing but the difference
+of their populations. The similarity is one minus the normalised euclidean distance:
 
 ```js
-function pointerRepulsion(alpha) {
-  if (!bubblePointer) return;
-  bubbleNodes.forEach(function (node) {
-    const dx = node.x - bubblePointer[0];
-    const dy = node.y - bubblePointer[1];
-    const distance = Math.sqrt(dx * dx + dy * dy) || 0.001;
-    if (distance < POINTER_REACH) {
-      const push = ((POINTER_REACH - distance) / POINTER_REACH) * alpha * 20;
-      node.vx += (dx / distance) * push;      // a force writes velocities, never x/y
-      node.vy += (dy / distance) * push;
-    }
-  });
+function similarity(a, b) {
+  const dx = normPopulation(a.population) - normPopulation(b.population);
+  const dy = normUnemployment(a.unemployment) - normUnemployment(b.unemployment);
+  return 1 - Math.sqrt(dx * dx + dy * dy) / Math.SQRT2;   // 0 .. 1
 }
 ```
 
-A custom force in d3 is simply a function of `alpha` that **modifies the velocities** of
-the nodes; writing `node.x` directly would fight the simulation instead of driving it.
+Every wilaya then keeps a link to its **two nearest neighbours**, and the union of those
+pairs (duplicates removed with a `Map` keyed by the sorted pair) forms the graph: 13 links
+for 10 wilayas.
 
-Three details that make the interaction behave:
+**Why "two neighbours each" and not a threshold on the similarity.** With a threshold, a
+wilaya that resembles nobody — Algiers, three times bigger than any other — ends up with
+no link at all, and an isolated node in a force graph drifts wherever the repulsion sends
+it: the reader cannot tell "no strong neighbour" from "bug". Fixing the degree guarantees
+that every wilaya is attached to the network and keeps the number of edges readable.
 
-* **`alphaTarget`, not `restart()` alone.** While the cursor is inside the chart,
-  `bubbleSim.alphaTarget(0.25).restart()` keeps the simulation warm so the bubbles
-  really move; `alphaTarget(0)` on `pointerleave` lets it cool down and settle back.
-* **Drag.** `d3.drag()` fixes `node.fx / node.fy` while the bubble is held and sets them
-  back to `null` on release, so the forces pull it home. `clickDistance(4)` prevents a
-  drag of a few pixels from being read as a click, which would select a wilaya by accident.
-* **The simulation is stopped when the bubble chart is hidden** (`showChart()` calls
-  `bubbleSim.stop()`), because an invisible simulation running at 60 fps is pure waste.
+#### The forces
 
-The nodes are a **separate array** (`{ d, x, y, vx, vy }`) rather than the `data` records
-themselves: a force simulation writes into its nodes, and the dataset of the application
-must stay clean — this is why the bubble handlers read `node.d.wilaya` where the bar chart
-reads `d.wilaya`.
+```js
+d3.forceSimulation(bubbleNodes)
+  .force("link", d3.forceLink(bubbleLinks).id(n => n.d.wilaya)
+     .distance(l => 48 + (1 - l.value) * 120)   // dissimilarity = length
+     .strength(0.45))
+  .force("charge", d3.forceManyBody().strength(-130).distanceMax(240))
+  .force("x", d3.forceX(bubbleInnerW / 2).strength(0.06))
+  .force("y", d3.forceY(bubbleInnerH / 2).strength(0.09))
+  .force("collide", d3.forceCollide(n => bubbleRadius(n) + 10).strength(1))
+  .force("center", d3.forceCenter(bubbleInnerW / 2, bubbleInnerH / 2).strength(0.5))
+  .on("tick", renderBubbles);
+```
+
+| Force | Role | Tuning |
+|---|---|---|
+| `forceLink` | holds two similar wilayas together | the length of a link **is** the dissimilarity, so distance in the picture means something |
+| `forceManyBody` | keeps the nodes from piling up | `-130` with `distanceMax(240)`: without that ceiling, ten mutually repelling nodes flatten themselves against the four walls (this happened in the first run) |
+| `forceCollide` | no two bubbles overlap | radius + 10 px, which also leaves room for the label written under the bubble |
+| `forceX` / `forceY` + `forceCenter` | keep the graph inside the panel | weak, so they shape nothing; they only stop the drift |
+
+Positions are clamped on every tick (`r + 34` on the sides, so the label of a bubble
+pushed against the edge is never cut — the first version printed "Bej…" and "Ann…").
+
+#### The interaction, which is the point of the view
+
+```js
+d3.drag()
+  .clickDistance(4)
+  .on("start", (event, node) => { if (!event.active) bubbleSim.alphaTarget(0.3).restart();
+                                  node.fx = node.x; node.fy = node.y; })
+  .on("drag",  (event, node) => { node.fx = event.x; node.fy = event.y; })
+  .on("end",   (event, node) => { if (!event.active) bubbleSim.alphaTarget(0);
+                                  node.fx = null;  node.fy = null; });
+```
+
+* This is the notebook's drag, transposed to the D3 v7 signature (`(event, d)` instead of
+  the global `d3.event` of v5). **`alphaTarget(0.3)` while the node is held** is what makes
+  the rest of the network follow the hand instead of staying frozen; `alphaTarget(0)` on
+  release lets it cool down.
+* `fx`/`fy` **fix** a node; setting them back to `null` hands it back to the forces, so a
+  released bubble drifts into its place instead of staying where it was dropped.
+* `clickDistance(4)` stops a drag of a few pixels from also firing a click, which would
+  select a wilaya by accident.
+* `pointerenter` / `pointerleave` on a bubble store a `hoveredWilaya`, and
+  `highlightBubbleNetwork()` turns its links dark and fades the others. The selected
+  wilaya keeps its links lit permanently, so hovering and selecting use the same code.
+* The simulation is **stopped when the view is hidden** (`showChart()`), because an
+  invisible simulation running at 60 fps is pure waste.
+
+The nodes are a **separate array** (`{ d, x, y, vx, vy }`), never the `data` records: a
+force simulation writes into its nodes, and the dataset of the application must stay
+clean. This is why the bubble handlers read `node.d.wilaya` where the bar chart reads
+`d.wilaya`.
+
+#### What the picture says
+
+Algiers hangs at the end of the network on long links — no other wilaya has anything like
+its population. Ghardaia, Ouargla and Annaba form a tight triangle (small, low
+unemployment), and Batna, Tlemcen and Constantine cluster on the high-unemployment side.
+Neither the pie nor the bar chart can show that grouping: they rank the wilayas on one
+indicator at a time.
 
 ---
 
@@ -605,12 +630,12 @@ The lens was tried there, in two versions, and removed in both.
    *is* the value. In a scatter plot the position and the size are the data; only the
    space between the marks may be distorted.
 2. **The one-dimensional lens on the two axes** (grid and ticks following, radii
-   untouched). Correct, and it worked — but it answers the same question as the force
-   simulation of step 6.3, which separates the bubbles *permanently* and lets the reader
-   push them with the cursor. Keeping both would have meant two decluttering mechanisms
-   fighting for the same pixels.
+   untouched). Correct, and it worked — but the view then became a force-directed network
+   (step 6.2), where `forceCollide` already guarantees that no two bubbles overlap and
+   where the reader can simply pull a node aside with the mouse. Keeping both would have
+   meant two decluttering mechanisms fighting for the same pixels.
 
-The force layout won because it is **always on**: the chart is readable before the reader
+The force layout won because it is **always on**: the view is readable before the reader
 touches anything, where a lens only helps while the cursor is in the right place.
 
 ### 7.7 Why the lens is optional
@@ -635,11 +660,13 @@ also run) and checked scenario by scenario, with the browser console open:
 | *Bar chart* button | the pie disappears, the bar chart takes the slot, the heading and the subtitle change |
 | *Bubble chart* button | the bubble chart takes the slot; bubble areas follow the dropdown |
 | Dropdown → *Unemployment (%)* | bar chart title, Y axis, values and heights updated; bubble areas updated; the selection survived the switch |
+| Hover a bubble | its links turn dark, the others fade |
+| Drag a bubble | the node follows the cursor, its neighbours are pulled along, and it settles back when released |
 | Click on a bubble (*Batna*) | marker, legend and banner follow, the map zooms |
 | Lens = *Magnifying glass*, cursor over the coast | the ArcGIS loupe follows the cursor and shows the map enlarged inside its circle |
 | Lens = *Fisheye*, cursor over the coastal cluster | markers pushed apart and magnified up to 3.4×, leader lines back to the hollow circles, lens ring visible, Ghardaia and Ouargla untouched |
 | Lens on, cursor over the bar chart | bars under the cursor widened, compressed names faded, hidden values |
-| Cursor through the bubble cloud | the bubbles are pushed away and settle back; no two bubbles overlap |
+
 
 No JavaScript error appeared in any run. The messages from the ArcGIS SDK ("Using ArcGIS
 Maps SDK for JavaScript 5.2.9", "Only use ES modules from ArcGIS CDN for testing") are
@@ -660,13 +687,13 @@ screenshots of the first version of the dashboard are kept in
 | One blue for all markers, orange for the selection | One ordinal scale, ten hues, shared by map, pie, bars, bubbles and legend; selection = outline + dimming |
 | No pie chart | Population pie chart with conditional labels and exploded selected slice |
 | Bar chart, single colour, no value labels, no X title | Bar chart coloured by wilaya, value on each bar, both axes labelled |
-| No bubble chart | Bubble chart: population × unemployment, area = the chosen indicator (`scaleSqrt`) |
+| No third chart | Bubble network: a force-directed graph of the wilayas that resemble each other, area = the chosen indicator (`scaleSqrt`) |
 | One chart, always visible | Three charts sharing one slot, chosen with a switch, with title and subtitle following |
 | Two-way link map ↔ bars only | Five entry points (marker, slice, bar, bubble, legend) and one `updateSelection()` |
 | `view.goTo()` inlined in the bar handler | `zoomToWilaya()` helper reused by every view, with the rejection caught |
 | No selection clearing | Click on the background, click again on the selection, and a *Clear selection* button |
 | No lens, no distortion technique | Two lens modes on the map (ArcGIS magnifying glass, Sarkar–Brown fisheye on the markers) plus a one-dimensional fisheye on the bar axis, with shared size and strength sliders |
-| Static layout | Force simulation in the bubble chart: no overlap, drag, and cursor repulsion |
+| Static layout | Force simulation in the bubble network: links, collision, drag and hover highlighting |
 | ~510 lines | ~1650 lines, still a single file |
 
 ---

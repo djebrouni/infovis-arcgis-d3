@@ -341,7 +341,7 @@
     }
 
     .bubble-label {
-      font-size: 9.5px;
+      font-size: 10px;
       fill: #344054;
       paint-order: stroke;
       stroke: #ffffff;
@@ -355,9 +355,32 @@
       fill: #11263c;
     }
 
-    .grid line {
-      stroke: #e4e9f0;
-      stroke-width: 1;
+    .bubble-node {
+      cursor: grab;
+    }
+
+    .bubble-node:active {
+      cursor: grabbing;
+    }
+
+    .bubble-link {
+      stroke: #98a2b3;
+      stroke-opacity: 0.55;
+      transition: stroke 150ms ease, stroke-opacity 150ms ease;
+    }
+
+    .bubble-link.active {
+      stroke: #11263c;
+      stroke-opacity: 0.95;
+    }
+
+    .bubble-link.dimmed {
+      stroke-opacity: 0.15;
+    }
+
+    .bubble-caption {
+      font-size: 11px;
+      fill: #667085;
     }
 
     .bar-value {
@@ -1291,19 +1314,19 @@
     });
 
     // =========================================================
-    // 7bis. THE BUBBLE CHART
-    // The two indicators at once: population on the horizontal
-    // axis, unemployment on the vertical one, and the AREA of the
-    // bubble given by the indicator chosen in the dropdown. It is
-    // the only view that shows the RELATION between the two
-    // indicators - the pie shows a part of a whole, the bar chart a
-    // ranking on a single indicator.
+    // 7bis. THE BUBBLE CHART - A FORCE-DIRECTED SIMILARITY NETWORK
+    // Inspired by the "Topic Modeling" notebook of @alibor on
+    // Observable: a force graph where every node can be dragged and
+    // where hovering a node highlights the links that leave it.
+    // Here a node is a wilaya, its area is the indicator chosen in
+    // the dropdown, and a link joins two wilayas whose population
+    // AND unemployment are close - the thicker the link, the more
+    // alike the two wilayas are.
     // =========================================================
 
     const bubbleWidth = 650;
     const bubbleHeight = 420;
-
-    const bubbleMargin = { top: 24, right: 30, bottom: 62, left: 70 };
+    const bubbleMargin = { top: 10, right: 10, bottom: 34, left: 10 };
     const bubbleInnerW = bubbleWidth - bubbleMargin.left - bubbleMargin.right;
     const bubbleInnerH = bubbleHeight - bubbleMargin.top - bubbleMargin.bottom;
 
@@ -1311,159 +1334,119 @@
       .append("svg")
       .attr("viewBox", `0 0 ${bubbleWidth} ${bubbleHeight}`)
       .attr("role", "img")
-      .attr("aria-label", "Population against unemployment, one bubble per wilaya");
+      .attr("aria-label", "Network of the wilayas that resemble each other");
 
     const bubbleGroup = bubbleSvg.append("g")
       .attr("transform", `translate(${bubbleMargin.left},${bubbleMargin.top})`);
 
-    const bubbleX = d3.scaleLinear()
-      .domain([0, d3.max(data, d => d.population) * 1.15])
-      .range([0, bubbleInnerW])
-      .nice();
-
-    const bubbleY = d3.scaleLinear()
-      .domain([d3.min(data, d => d.unemployment) - 2,
-               d3.max(data, d => d.unemployment) + 2])
-      .range([bubbleInnerH, 0])
-      .nice();
-
-    // The AREA of a circle must be proportional to the value, so the
-    // radius follows a square-root scale (we perceive the area).
-    const bubbleR = d3.scaleSqrt().range([7, 34]);
-
-    const bubbleXTicks = bubbleX.ticks(6);
-    const bubbleYTicks = bubbleY.ticks(6);
-
-    // A light grid, so that a bubble can be traced back to the two
-    // axes even after the simulation has nudged it off its exact spot.
-    const bubbleGrid = bubbleGroup.append("g").attr("class", "grid");
-
-    bubbleGrid.selectAll("line.v")
-      .data(bubbleXTicks)
-      .join("line")
-      .attr("class", "v")
-      .attr("x1", t => bubbleX(t))
-      .attr("x2", t => bubbleX(t))
-      .attr("y1", 0)
-      .attr("y2", bubbleInnerH);
-
-    bubbleGrid.selectAll("line.h")
-      .data(bubbleYTicks)
-      .join("line")
-      .attr("class", "h")
-      .attr("x1", 0)
-      .attr("x2", bubbleInnerW)
-      .attr("y1", t => bubbleY(t))
-      .attr("y2", t => bubbleY(t));
-
-    // The frame of the plot (never distorted).
-    bubbleGroup.append("line")
-      .attr("class", "x-baseline")
-      .attr("x1", 0).attr("x2", bubbleInnerW)
-      .attr("y1", bubbleInnerH).attr("y2", bubbleInnerH);
-
-    bubbleGroup.append("line")
-      .attr("class", "x-baseline")
-      .attr("x1", 0).attr("x2", 0)
-      .attr("y1", 0).attr("y2", bubbleInnerH);
-
-    bubbleGroup.append("g")
-      .attr("class", "axis")
-      .selectAll("text")
-      .data(bubbleXTicks)
-      .join("text")
-      .attr("x", t => bubbleX(t))
-      .attr("y", bubbleInnerH + 16)
-      .attr("text-anchor", "middle")
-      .text(t => d3.format(".1f")(t));
-
-    bubbleGroup.append("g")
-      .attr("class", "axis")
-      .selectAll("text")
-      .data(bubbleYTicks)
-      .join("text")
-      .attr("x", -8)
-      .attr("y", t => bubbleY(t))
-      .attr("dy", "0.32em")
-      .attr("text-anchor", "end")
-      .text(t => t);
-
-    bubbleGroup.append("text")
-      .attr("class", "axis-label")
-      .attr("x", bubbleInnerW / 2)
-      .attr("y", bubbleInnerH + 46)
-      .attr("text-anchor", "middle")
-      .text("Population (millions)");
-
-    bubbleGroup.append("text")
-      .attr("class", "axis-label")
-      .attr("transform", "rotate(-90)")
-      .attr("x", -bubbleInnerH / 2)
-      .attr("y", -48)
-      .attr("text-anchor", "middle")
-      .text("Unemployment (%)");
+    // The area of a disc is what the eye reads, so the radius follows
+    // a square-root scale.
+    const bubbleR = d3.scaleSqrt().range([9, 32]);
 
     // ---------------------------------------------------------
-    // The bubbles are laid out by a FORCE SIMULATION:
-    //   * forceX / forceY pull every bubble towards the position
-    //     given by its two values, so the chart keeps its meaning;
-    //   * forceCollide stops two bubbles from overlapping, which is
-    //     what the lower left corner of the plot needs;
-    //   * a custom force pushes the bubbles away from the cursor, and
-    //     a drag behaviour lets the reader grab one and move it.
+    // 7bis.1 Building the network
+    // Both indicators are first put on a 0-1 scale, otherwise
+    // millions of inhabitants would crush percentages. The
+    // similarity of two wilayas is then 1 minus their normalised
+    // distance, and every wilaya keeps a link to its two closest
+    // neighbours (the union of those pairs forms the graph).
     // ---------------------------------------------------------
+    const normPopulation = d3.scaleLinear()
+      .domain(d3.extent(data, d => d.population))
+      .range([0, 1]);
+
+    const normUnemployment = d3.scaleLinear()
+      .domain(d3.extent(data, d => d.unemployment))
+      .range([0, 1]);
+
+    function similarity(a, b) {
+      const dx = normPopulation(a.population) - normPopulation(b.population);
+      const dy = normUnemployment(a.unemployment) - normUnemployment(b.unemployment);
+      return 1 - Math.sqrt(dx * dx + dy * dy) / Math.SQRT2;
+    }
+
+    const NEIGHBOURS_PER_WILAYA = 2;
+
+    const bubbleLinks = (function buildLinks() {
+      const unique = new Map();
+
+      data.forEach(function (a) {
+        data
+          .filter(b => b !== a)
+          .map(b => ({ other: b, value: similarity(a, b) }))
+          .sort((p, q) => q.value - p.value)
+          .slice(0, NEIGHBOURS_PER_WILAYA)
+          .forEach(function (pair) {
+            const key = [a.wilaya, pair.other.wilaya].sort().join(" - ");
+            if (!unique.has(key)) {
+              unique.set(key, {
+                source: a.wilaya,
+                target: pair.other.wilaya,
+                value: pair.value
+              });
+            }
+          });
+      });
+
+      return Array.from(unique.values());
+    })();
+
+    const linkWidth = d3.scaleLinear()
+      .domain(d3.extent(bubbleLinks, l => l.value))
+      .range([1, 5]);
+
+    // One node per wilaya. The simulation writes x, y, vx, vy into
+    // these objects, which is why they are not the data records.
     const bubbleNodes = data.map(function (d) {
-      return {
-        d: d,
-        x: bubbleX(d.population),
-        y: bubbleY(d.unemployment)
-      };
+      return { d: d, x: bubbleInnerW / 2, y: bubbleInnerH / 2 };
     });
 
     function bubbleRadius(node) {
       return bubbleR(getMetricValue(node.d));
     }
 
-    let bubblePointer = null;     // cursor position inside the plot
-
-    // Custom force: everything inside POINTER_REACH is pushed away
-    // from the cursor, and springs back when the cursor leaves.
-    const POINTER_REACH = 110;
-
-    function pointerRepulsion(alpha) {
-      if (!bubblePointer) return;
-
-      bubbleNodes.forEach(function (node) {
-        const dx = node.x - bubblePointer[0];
-        const dy = node.y - bubblePointer[1];
-        const distance = Math.sqrt(dx * dx + dy * dy) || 0.001;
-
-        if (distance < POINTER_REACH) {
-          const push = ((POINTER_REACH - distance) / POINTER_REACH) * alpha * 20;
-          node.vx += (dx / distance) * push;
-          node.vy += (dy / distance) * push;
-        }
-      });
-    }
-
+    // ---------------------------------------------------------
+    // 7bis.2 The forces
+    // ---------------------------------------------------------
     const bubbleSim = d3.forceSimulation(bubbleNodes)
-      .force("x", d3.forceX(node => bubbleX(node.d.population)).strength(0.22))
-      .force("y", d3.forceY(node => bubbleY(node.d.unemployment)).strength(0.22))
-      .force("collide", d3.forceCollide(node => bubbleRadius(node) + 2).strength(0.85))
-      .force("pointer", pointerRepulsion)
-      .alpha(0.9)
+      .force("link", d3.forceLink(bubbleLinks)
+        .id(node => node.d.wilaya)
+        // two similar wilayas are pulled closer to each other
+        .distance(l => 48 + (1 - l.value) * 120)
+        .strength(0.45))
+      // repulsion, limited in range so the graph cannot explode
+      .force("charge", d3.forceManyBody().strength(-130).distanceMax(240))
+      // a weak pull towards the centre keeps the network in the panel
+      .force("x", d3.forceX(bubbleInnerW / 2).strength(0.06))
+      .force("y", d3.forceY(bubbleInnerH / 2).strength(0.09))
+      .force("collide", d3.forceCollide(node => bubbleRadius(node) + 10).strength(1))
+      // keeps the centre of gravity of the network in the middle
+      .force("center", d3.forceCenter(bubbleInnerW / 2, bubbleInnerH / 2).strength(0.5))
       .on("tick", renderBubbles);
 
-    const bubbles = bubbleGroup.selectAll("circle.bubble")
+    const linkSelection = bubbleGroup.append("g")
+      .attr("class", "bubble-links")
+      .selectAll("line")
+      .data(bubbleLinks)
+      .join("line")
+      .attr("class", "bubble-link")
+      .attr("stroke-width", l => linkWidth(l.value));
+
+    linkSelection.append("title")
+      .text(l => `similarity ${d3.format(".0%")(l.value)}`);
+
+    const bubbleNodeGroups = bubbleGroup.append("g")
+      .attr("class", "bubble-nodes")
+      .selectAll("g")
       .data(bubbleNodes, node => node.d.wilaya)
-      .join("circle")
-      .attr("class", "bubble")
-      .attr("fill", node => color(node.d.wilaya))   // TASK 2: the same colour again
-      .on("click", function (event, node) {
-        selectWilaya(node.d.wilaya);
-      })
-      .call(d3.drag()
-        .clickDistance(4)        // a real drag must not be read as a click
+      .join("g")
+      .attr("class", "bubble-node");
+
+    // The same drag as in the notebook: the node is fixed while it is
+    // held (fx / fy), and released to the forces afterwards.
+    bubbleNodeGroups.call(
+      d3.drag()
+        .clickDistance(4)       // a real drag must not be read as a click
         .on("start", function (event, node) {
           if (!event.active) bubbleSim.alphaTarget(0.3).restart();
           node.fx = node.x;
@@ -1475,34 +1458,82 @@
         })
         .on("end", function (event, node) {
           if (!event.active) bubbleSim.alphaTarget(0);
-          node.fx = null;        // released: the forces pull it back
+          node.fx = null;
           node.fy = null;
-        }));
+        })
+    );
+
+    const bubbles = bubbleNodeGroups.append("circle")
+      .attr("class", "bubble")
+      .attr("fill", node => color(node.d.wilaya))   // TASK 2: the same colour
+      .on("click", function (event, node) {
+        selectWilaya(node.d.wilaya);
+      })
+      .on("pointerenter", function (event, node) {
+        hoveredWilaya = node.d.wilaya;
+        highlightBubbleNetwork();
+      })
+      .on("pointerleave", function () {
+        hoveredWilaya = null;
+        highlightBubbleNetwork();
+      });
 
     bubbles.append("title");
 
-    const bubbleLabels = bubbleGroup.selectAll("text.bubble-label")
-      .data(bubbleNodes, node => node.d.wilaya)
-      .join("text")
+    const bubbleLabels = bubbleNodeGroups.append("text")
       .attr("class", "bubble-label")
       .text(node => node.d.wilaya);
+
+    bubbleSvg.append("text")
+      .attr("class", "bubble-caption")
+      .attr("x", bubbleWidth / 2)
+      .attr("y", bubbleHeight - 10)
+      .attr("text-anchor", "middle")
+      .text("A link joins two wilayas with a similar profile — the thicker, the more alike. Drag a bubble to explore.");
+
+    // ---------------------------------------------------------
+    // 7bis.3 Drawing
+    // ---------------------------------------------------------
+    let hoveredWilaya = null;
 
     function renderBubbles() {
       bubbleNodes.forEach(function (node) {
         const r = bubbleRadius(node);
-        // Keep every bubble inside the plotting area.
-        node.x = Math.max(r, Math.min(bubbleInnerW - r, node.x));
-        node.y = Math.max(r, Math.min(bubbleInnerH - r, node.y));
+        // 34 px of margin on the sides and under the bubble, so that
+        // the label written below it always stays inside the panel.
+        node.x = Math.max(r + 34, Math.min(bubbleInnerW - r - 34, node.x));
+        node.y = Math.max(r + 6, Math.min(bubbleInnerH - r - 16, node.y));
       });
 
-      bubbles
-        .attr("cx", node => node.x)
-        .attr("cy", node => node.y)
-        .attr("r", node => bubbleRadius(node));
+      linkSelection
+        .attr("x1", l => l.source.x)
+        .attr("y1", l => l.source.y)
+        .attr("x2", l => l.target.x)
+        .attr("y2", l => l.target.y);
+
+      bubbleNodeGroups.attr("transform", node => `translate(${node.x},${node.y})`);
+
+      bubbles.attr("r", node => bubbleRadius(node));
 
       bubbleLabels
-        .attr("x", node => node.x)
-        .attr("y", node => node.y - bubbleRadius(node) - 4);
+        .attr("x", 0)
+        .attr("y", node => bubbleRadius(node) + 13);
+    }
+
+    // Hovering a wilaya thickens the links that leave it, exactly as
+    // in the notebook; the selection does the same, permanently.
+    function highlightBubbleNetwork() {
+      const focus = hoveredWilaya || selectedWilaya;
+
+      linkSelection
+        .classed("active", function (l) {
+          return focus !== null &&
+            (l.source.d.wilaya === focus || l.target.d.wilaya === focus);
+        })
+        .classed("dimmed", function (l) {
+          return focus !== null &&
+            l.source.d.wilaya !== focus && l.target.d.wilaya !== focus;
+        });
     }
 
     // Called when the indicator changes: the areas, and therefore the
@@ -1510,7 +1541,7 @@
     function updateBubbles() {
       bubbleR.domain([0, d3.max(data, getMetricValue)]);
 
-      bubbleSim.force("collide").radius(node => bubbleRadius(node) + 2);
+      bubbleSim.force("collide").radius(node => bubbleRadius(node) + 10);
 
       bubbles.select("title")
         .text(node =>
@@ -1519,22 +1550,11 @@
         );
 
       if (currentChart === "bubble") {
-        bubbleSim.alpha(0.6).restart();
+        bubbleSim.alpha(0.5).restart();
       } else {
         renderBubbles();
       }
     }
-
-    bubbleSvg.on("pointermove", function (event) {
-      const [mx, my] = d3.pointer(event, bubbleGroup.node());
-      bubblePointer = [mx, my];
-      bubbleSim.alphaTarget(0.25).restart();
-    });
-
-    bubbleSvg.on("pointerleave", function () {
-      bubblePointer = null;
-      bubbleSim.alphaTarget(0);
-    });
 
     // =========================================================
     // 8. UPDATE EVERYTHING WHEN THE INDICATOR CHANGES
@@ -1574,11 +1594,12 @@
           "Share of the total population of the wilayas shown. " +
           "Click a slice to select.";
       } else if (currentChart === "bubble") {
-        chartTitle.textContent = "Population against unemployment";
+        chartTitle.textContent = "Network of similar wilayas";
         chartHint.textContent =
-          "One bubble per wilaya; the area of a bubble is the indicator " +
-          "chosen above. Click a bubble to select it, drag it to move it, " +
-          "and move the cursor through the cloud to push the bubbles apart.";
+          "One bubble per wilaya, its area given by the indicator chosen " +
+          "above; a link joins two wilayas with a close profile. Hover a " +
+          "bubble to light up its links, drag it to pull the network, " +
+          "click it to select the wilaya.";
       } else {
         chartTitle.textContent = currentMetric === "population"
           ? "Population by wilaya"
@@ -1613,7 +1634,7 @@
 
       // The simulation only runs while the bubble chart is on screen.
       if (which === "bubble") {
-        bubblePointer = null;
+        hoveredWilaya = null;
         updateBubbles();
         bubbleSim.alpha(0.7).restart();
       } else {
@@ -1715,6 +1736,8 @@
       bubbleLabels
         .classed("selected", n => n.d.wilaya === selectedWilaya)
         .classed("dimmed", n => selectedWilaya !== null && n.d.wilaya !== selectedWilaya);
+
+      highlightBubbleNetwork();
 
       // --- D: the legend, the banner and the labels drawn on the map ---
       legendItems.classed("selected", d => d.wilaya === selectedWilaya);
