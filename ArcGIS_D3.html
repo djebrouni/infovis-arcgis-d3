@@ -232,6 +232,13 @@
       opacity: 0.5;
     }
 
+    .lens-hit {
+      fill: #ffffff;
+      fill-opacity: 0;
+      pointer-events: all;
+      cursor: pointer;
+    }
+
     .lens-halo {
       fill: none;
       stroke: #ffffff;
@@ -1102,6 +1109,21 @@
         .attr("cy", disc => disc.y)
         .attr("r", disc => disc.size / 2 + 2);
 
+      // An invisible disc makes the loupe clickable: the marker that
+      // plays the lens has no symbol of its own any more, so without
+      // this the biggest thing on the map would not be selectable.
+      ringLayer.selectAll("circle.lens-hit")
+        .data(ringData)
+        .join("circle")
+        .attr("class", "lens-hit")
+        .attr("cx", disc => disc.x)
+        .attr("cy", disc => disc.y)
+        .attr("r", disc => disc.size / 2)
+        .on("click", function (event, disc) {
+          event.stopPropagation();
+          selectWilaya(disc.wilaya, { zoom: false });
+        });
+
       ringLayer.selectAll("circle.lens-rim")
         .data(ringData)
         .join("circle")
@@ -1878,19 +1900,76 @@
 
     // Clicking a marker selects it; clicking the background clears.
     view.on("click", async function (event) {
-      const hit = await view.hitTest(event);
+      let screenPoint = { x: event.x, y: event.y };
+
+      // Inside the magnifying glass the map is drawn enlarged, so the
+      // marker the user clicks is not where the marker really is: the
+      // click is mapped back through the magnification before the hit
+      // test, otherwise clicking what you see misses it.
+      if (lensMode === "loupe" && lensFocus) {
+        const dx = event.x - lensFocus[0];
+        const dy = event.y - lensFocus[1];
+
+        if (Math.sqrt(dx * dx + dy * dy) <= lens.radius() / 2) {
+          const factor = 1 + lens.distortion() / 4;
+          screenPoint = {
+            x: lensFocus[0] + dx / factor,
+            y: lensFocus[1] + dy / factor
+          };
+        }
+      }
+
+      const hit = await view.hitTest(screenPoint);
 
       const result = hit.results.find(function (item) {
-        return item.graphic && item.graphic.layer === graphicsLayer;
+        return item.graphic &&
+               item.graphic.attributes &&
+               item.graphic.attributes.wilaya;
       });
 
       if (result) {
         // The map is already showing this wilaya, so no zoom here.
         selectWilaya(result.graphic.attributes.wilaya, { zoom: false });
+        return;
+      }
+
+      // A marker is 10 px wide: asking the user to hit it exactly would
+      // turn every near miss into "nothing happens". A click within
+      // 18 px of a marker therefore selects it, and only a click that
+      // is really on the background clears the selection.
+      const near = nearestMarkerTo(screenPoint, 18);
+
+      if (near) {
+        selectWilaya(near, { zoom: false });
       } else {
         clearSelection();
       }
     });
+
+    function nearestMarkerTo(screenPoint, tolerance) {
+      let best = null;
+      let bestDistance = tolerance;
+
+      data.forEach(function (d) {
+        const marker = graphicByWilaya.get(d.wilaya);
+        if (!marker || !marker.geometry) return;
+
+        const p = view.toScreen(marker.geometry);
+        if (!p) return;
+
+        const distance = Math.sqrt(
+          (p.x - screenPoint.x) * (p.x - screenPoint.x) +
+          (p.y - screenPoint.y) * (p.y - screenPoint.y)
+        );
+
+        if (distance <= bestDistance) {
+          bestDistance = distance;
+          best = d.wilaya;
+        }
+      });
+
+      return best;
+    }
 
     clearButton.addEventListener("click", clearSelection);
 

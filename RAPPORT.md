@@ -184,7 +184,8 @@ Every entry point calls `selectWilaya()`, which stores the name and calls
 
 | Action | Result |
 |---|---|
-| Click a map marker | The chart on screen and the legend entry highlight (no zoom: the map is already there) |
+| Click a map marker, or within 18 px of one | The chart on screen and the legend entry highlight (no zoom: the map is already there) |
+| Click the loupe disc of the fisheye | Same: the magnified marker is selectable like any other |
 | Click a bar or its name | Marker and legend highlight, **the map zooms to the wilaya** |
 | Click a pie slice | Marker and legend highlight, the map zooms |
 | Click a bubble | Marker and legend highlight, the map zooms |
