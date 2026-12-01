@@ -384,6 +384,20 @@ d3.forceSimulation(bubbleNodes)
 Positions are clamped on every tick (`r + 34` on the sides, so the label of a bubble
 pushed against the edge is never cut — the first version printed "Bej…" and "Ann…").
 
+**The layout is settled before it is ever shown.** All ten nodes used to start at the
+exact centre of the panel, so the first ticks threw them against the four walls and the
+reader saw several seconds of chaos when opening the view. They now start spread on a
+small circle, and the simulation is run to convergence once, off-screen:
+
+```js
+bubbleSim.stop();
+for (let i = 0; i < 250; i++) bubbleSim.tick();   // no rendering, no animation
+renderBubbles();
+```
+
+Opening the view then only reheats it (`alpha(0.2)`), which is enough for it to breathe
+without rearranging itself under the reader's eyes.
+
 #### The interaction, which is the point of the view
 
 ```js
