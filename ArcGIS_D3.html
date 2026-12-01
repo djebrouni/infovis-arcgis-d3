@@ -1397,8 +1397,15 @@
 
     // One node per wilaya. The simulation writes x, y, vx, vy into
     // these objects, which is why they are not the data records.
-    const bubbleNodes = data.map(function (d) {
-      return { d: d, x: bubbleInnerW / 2, y: bubbleInnerH / 2 };
+    const bubbleNodes = data.map(function (d, i) {
+      // Starting the nodes on a small circle instead of a single point
+      // keeps the first ticks from throwing them against the walls.
+      const angle = (i / data.length) * 2 * Math.PI;
+      return {
+        d: d,
+        x: bubbleInnerW / 2 + Math.cos(angle) * 70,
+        y: bubbleInnerH / 2 + Math.sin(angle) * 70
+      };
     });
 
     function bubbleRadius(node) {
@@ -1536,6 +1543,15 @@
         });
     }
 
+    // The simulation is run to convergence once, off-screen, so that the
+    // network is already laid out the first time the view is opened.
+    bubbleR.domain([0, d3.max(data, getMetricValue)]);
+    bubbleSim.stop();
+    for (let i = 0; i < 250; i++) {
+      bubbleSim.tick();
+    }
+    renderBubbles();
+
     // Called when the indicator changes: the areas, and therefore the
     // collisions, are different.
     function updateBubbles() {
@@ -1550,7 +1566,7 @@
         );
 
       if (currentChart === "bubble") {
-        bubbleSim.alpha(0.5).restart();
+        bubbleSim.alpha(0.35).restart();
       } else {
         renderBubbles();
       }
@@ -1636,7 +1652,7 @@
       if (which === "bubble") {
         hoveredWilaya = null;
         updateBubbles();
-        bubbleSim.alpha(0.7).restart();
+        bubbleSim.alpha(0.2).restart();
       } else {
         bubbleSim.stop();
       }
