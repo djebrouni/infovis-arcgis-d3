@@ -314,8 +314,10 @@ function showChart(which) {
   always says which question is on screen.
 * `aria-pressed` is set on the three buttons: the switch is a group of toggle buttons, and
   a screen reader has to be able to say which one is active.
-* The **legend stays under the chart whatever is displayed**: it is the colour key of the
-  whole dashboard (map included) and a way of selecting a wilaya, not a part of one chart.
+* The **legend is shown with the pie chart only**. The bar chart already writes the names
+  under the bars and the network under the bubbles: a legend there repeats information
+  that is already in the picture. The pie has no names of its own — the slices carry only
+  their percentage — so it keeps the legend, which doubles as a way of selecting a wilaya.
 * The selection and the indicator are **independent of the switch**, so a wilaya can be
   followed from one chart to another.
 
@@ -547,33 +549,22 @@ marker.symbol   = createMarkerSymbol(d, isSelected, k);
   is genuinely zoomed in, while the outline only grows up to 1.6× (a stroke that scales
   with the marker looks heavy).
 
-**The most magnified marker becomes a loupe.** The `Magnifying glass` mode and the
-fisheye are not two separate worlds: in fisheye mode, the marker that is magnified the
-most — the one under the cursor — is turned into a magnifying glass over its own area.
+**The lens is aimed at a region, not at a marker.** An earlier version turned the most
+magnified marker into the loupe; it was removed, because a lens that snaps onto a point
+answers "what is this marker?" when the question being asked is "what is **here**?". The
+magnifier is now centred on the cursor and its diameter equals the lens circle:
 
 ```js
-view.magnifier.position = { x: lensDisc.x0, y: lensDisc.y0 };
-view.magnifier.offset   = { x: lensDisc.x - lensDisc.x0,
-                            y: lensDisc.y - lensDisc.y0 };
-view.magnifier.size     = Math.round(34 + 20 * k);
-view.magnifier.overlayEnabled = false;      // our own coloured ring replaces the frame
+view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };
+view.magnifier.offset   = { x: 0, y: 0 };
+view.magnifier.size     = 2 * lens.radius();
+view.magnifier.factor   = 1 + lens.distortion() / 2.5;
 ```
 
-The semantics of the two properties were established with a throwaway test page rather
-than guessed: with `position = (450, 300)` and `offset = (200, 0)`, the disc appears at
-**(650, 300)** and shows what is at **(450, 300)**. So the magnifier **magnifies
-`position` and draws at `position + offset`** — exactly what is needed here, since the
-disc must show the wilaya's true surroundings while sitting where the fisheye pushed its
-marker. (The first implementation assumed the opposite and produced a ring with a plain,
-unmagnified map inside it.)
-
-Two consequences handled in the code:
-
-* the marker that plays the lens gets a **fully transparent symbol**
-  (`createMarkerSymbol(..., isLens = true)`), because it sits at the point being
-  magnified and would otherwise fill its own lens;
-* the coloured rim and its white halo are drawn by the **SVG overlay**, which is above the
-  magnifier, so the reader still sees which wilaya the lens belongs to.
+And the wilayas caught inside the circle — tested on their **true** position, so the set
+does not depend on the distortion — are highlighted in the pie, the bar chart and the
+network (teal outline, the others dimmed) and listed in the banner. A selected wilaya
+still wins over the lens.
 
 A displaced marker is a lie about geography, so a thin SVG overlay above the view draws
 three things besides that rim:

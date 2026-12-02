@@ -20,11 +20,10 @@ Extending an ArcGIS Maps SDK + D3.js dashboard
 | `02_selection_linked.png` | *Setif* selected from the pie chart: the map zooms and every view highlights it |
 | `03_barchart_switch.png` | The same slot after pressing *Bar chart* |
 | `04_bubble_chart.png` | The bubble chart: population against unemployment |
-| `05_magnifier_lens.png` | The magnifying glass following the cursor on the map |
-| `06_fisheye_map.png`, `07_fisheye_map_detail.png` | The circular fisheye spreading the coastal markers |
-| `08_fisheye_barchart.png` | The one-dimensional fisheye on the bar chart |
-| `09_bubble_network.png` | The bubble network, with the links of the hovered wilaya lit up |
-| `10_bubble_selected.png` | A wilaya selected from the network |
+| `05_lens_region_pie.png` | The region lens: six wilayas caught, highlighted in the pie |
+| `06_lens_region_bar.png` | The same lens with the bar chart on screen |
+| `07_lens_spread_map.png` | The "spread the markers" mode of the lens |
+| `08_lens_region_bubble.png` | The same lens with the bubble network |
 
 **How to run.** Open the folder in Visual Studio Code and start `ArcGIS_D3.html` with
 *Live Server* (right click → *Open with Live Server*). An internet connection is required:
@@ -47,10 +46,15 @@ values at once.
 
 A **lens** (task 6) can be switched on under the map, with two modes and *off* by default:
 
-* **Magnifying glass** — the magnifier built into the ArcGIS view: a circle that follows
-  the cursor and shows the map enlarged inside it, like a real loupe;
-* **Fisheye** — the Sarkar & Brown circular distortion, which spreads the markers around
-  the cursor apart and magnifies them (up to 3.4×), leaving the rest of the map untouched.
+* **Fisheye lens — zoom the region** — a circle that follows the cursor and shows the map
+  enlarged inside it (1.4× to 4.6×). The lens reads an **area**, never a particular marker;
+* **Fisheye — spread the markers** — the Sarkar & Brown circular distortion, which pushes
+  the markers around the cursor apart and magnifies them, leaving the rest of the map
+  untouched.
+
+In **both** modes, every wilaya whose true position falls inside the lens circle is
+**highlighted in the chart on the right** (teal outline, the others dimmed) and listed in
+the banner: the lens is a selection of a *region*, propagated to the other views.
 
 As soon as a lens is active it also works on the **bar chart**, where a one-dimensional
 fisheye widens the bars under the cursor. The **bubble chart** has its own interaction: a
@@ -127,9 +131,10 @@ const arcSelected = d3.arc().innerRadius(0).outerRadius(118);
   "exploded slice", which adds a second cue on top of the dark outline.
 * Every slice has a `click` handler that calls `selectWilaya(d.data.wilaya)`.
 
-**Labels are written only where they fit**: name + percentage above 11 % of the total,
-percentage alone between 5 % and 11 %, nothing below 5 % — a thin slice would otherwise
-carry a text wider than itself. The exact value is always available in the tooltip.
+**A slice carries only its percentage**, and only above 5 % of the total — below that, a
+thin slice would carry a text wider than itself. The **name is not repeated in the slice**:
+it is already in the legend underneath, and writing it twice is redundant. The exact value
+is always available in the tooltip.
 
 **Why the pie is bound to population and ignores the dropdown.** An angle encodes a *part
 of a whole*. Population is additive, so a share is meaningful: Algiers is 27 % of the
@@ -229,8 +234,10 @@ time keeps a single question on screen; the switch makes the change of question 
 and the selection and the indicator both survive it, so nothing is lost on the way.
 
 The **title and the subtitle of the panel change with the chart**, so the view always says
-what it shows, and the **legend stays under the chart** whatever is displayed — it is the
-colour key of the whole dashboard and a fourth way of selecting a wilaya.
+what it shows. The **legend is shown with the pie chart only**: the bar chart writes the
+wilaya names under the bars and the network writes them under the bubbles, so repeating
+them in a legend would be redundant. The pie is the only view with no names of its own,
+and there the legend is also a fourth way of selecting a wilaya.
 
 ### The bubble chart — a force-directed network
 
@@ -316,21 +323,30 @@ answers to it, chosen in a dropdown under the map:
 
 | Mode | What it does | What it costs |
 |---|---|---|
-| **Magnifying glass** | `view.magnifier`: a circle that follows the cursor and renders the map enlarged (1.25× to 3.25×) inside it | nothing is distorted, but the magnified disc **covers** the context it sits on |
-| **Fisheye** | the Sarkar & Brown distortion applied to the markers: they are pushed apart and enlarged near the cursor, and **the most magnified marker becomes a magnifying glass over its own area** | nothing is hidden, but the displaced markers are **no longer at their true position** |
+| **Zoom the region** | `view.magnifier`: a circle centred on the cursor that renders the map enlarged (1.4× to 4.6×) inside it | nothing is distorted, but the magnified disc **covers** the context it sits on |
+| **Spread the markers** | the Sarkar & Brown distortion applied to the markers: they are pushed apart and enlarged near the cursor | nothing is hidden, but the displaced markers are **no longer at their true position** |
+
+Both modes share the same circle, the same radius, and the same consequence on the rest of
+the page: the wilayas inside the circle are highlighted everywhere else.
 
 The two are deliberately both present: they are the *overlay* and the *distortion* answers
 to the same problem, and the dropdown lets the reader compare them on the same data. The
 one-dimensional fisheye of the bar chart (section 8.4) is active in both modes.
 
-### 8.1 The magnifying glass
+### 8.1 Zooming the region
 
 ```js
-view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };
-view.magnifier.size = lens.radius();                  // the "Size" slider
-view.magnifier.factor = 1 + lens.distortion() / 4;    // the "Strength" slider
+view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };   // the cursor
+view.magnifier.offset = { x: 0, y: 0 };
+view.magnifier.size = 2 * lens.radius();                 // the disc covers the circle
+view.magnifier.factor = 1 + lens.distortion() / 2.5;     // the "Strength" slider
 view.magnifier.visible = true;
 ```
+
+The disc is centred on the **cursor** and its diameter is exactly the diameter of the lens
+circle, so what the reader sees enlarged is precisely the region the lens declares it is
+reading. An earlier version attached the loupe to the **most magnified marker**; it was
+removed because it made the lens follow a *point* instead of an *area*.
 
 The ArcGIS view carries a `Magnifier` object; it renders a magnified copy of the view
 inside a circle at the given screen position, with its own mask and crosshair. Nothing is
@@ -393,27 +409,24 @@ The name of a wilaya appears under its marker as soon as the lens magnifies it, 
 disappears when the lens leaves — labels are a detail given on demand, not a permanent
 layer over the basemap.
 
-**The magnified marker is itself a magnifying glass.** A disc of flat colour grows under
-the cursor but says nothing more than a small one; so the marker that the fisheye
-magnifies the most — the one nearest the cursor — is turned into a loupe:
+### 8.3bis What the lens does to the other views
+
+The lens is not only a reading aid on the map: it is a **selection of a region**, and it is
+propagated like any other selection.
 
 ```js
-view.magnifier.position = { x: lensDisc.x0, y: lensDisc.y0 };   // what is magnified
-view.magnifier.offset   = { x: lensDisc.x - lensDisc.x0,        // where it is drawn
-                            y: lensDisc.y - lensDisc.y0 };
-view.magnifier.size     = 34 + 20 * k;
+const inside = Math.hypot(x0 - lensFocus[0], y0 - lensFocus[1]) <= lens.radius();
 ```
 
-The ArcGIS magnifier magnifies what is at `position` and draws the disc at
-`position + offset`. The two are used against each other here: the disc is asked to
-magnify the **true** location of the wilaya while appearing **where the fisheye pushed
-its marker**. The marker's own symbol is made transparent for as long as it plays that
-role — otherwise it would be magnified inside its own lens and hide the map — and a ring
-in the colour of the wilaya is drawn over the disc by the SVG overlay, so the reader still
-knows whose lens it is. The dashed leader line continues to point at the true position.
+The test is made on the **true** screen position `x0, y0`, never on the distorted one, so
+the set of wilayas caught by the lens does not depend on the mode and does not change
+while the markers are being pushed around. Every wilaya in that set gets, in the pie, the
+bar chart and the bubble network, a **teal outline** — the same teal as the lens ring, so
+the two read as one mechanism — while the others drop to 35 % opacity. The banner lists
+them: *"In the lens (6): Algiers, Constantine, Annaba, Bejaia, Setif, Batna"*.
 
-Only one marker can be the lens at a time, because the ArcGIS view carries a single
-magnifier; that is also the right number, since the eye only reads one focus.
+The precedence is explicit: **a selected wilaya wins over the lens**, the lens wins over
+the default state. Otherwise two highlights would compete for the same mark.
 
 ### 8.4 On the bar chart: a one-dimensional lens
 
