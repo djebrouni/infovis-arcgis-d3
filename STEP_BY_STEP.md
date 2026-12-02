@@ -450,8 +450,8 @@ The lens is a `<select>` with three states, under the map:
 | Mode | Implementation | Character |
 |---|---|---|
 | *Off* | — | the default; no distortion anywhere |
-| *Magnifying glass* | `view.magnifier` (built into the ArcGIS view) | an **overlay**: a disc shows the map enlarged, nothing moves, but the disc covers what is under it |
-| *Fisheye (spread)* | the ported Sarkar & Brown algorithm, applied to the markers | a **distortion**: nothing is hidden, but the markers leave their true position |
+| *Fisheye — zoom the region and reveal it* | `view.magnifier` + the overlay writing the names on the magnified image + propagation of the covered wilayas to the charts | an **overlay**: nothing moves, nothing lies, but the disc covers what is under it |
+| *Magnifying glass — zoom only* | the same optics, without the reading aids | the same, for a reader who only wants to see closer |
 
 ```js
 function updateMagnifier() {
@@ -566,17 +566,25 @@ does not depend on the distortion — are highlighted in the pie, the bar chart 
 network (teal outline, the others dimmed) and listed in the banner. A selected wilaya
 still wins over the lens.
 
-A displaced marker is a lie about geography, so a thin SVG overlay above the view draws
-three things besides that rim:
+**Nothing is displaced, so nothing lies.** A magnifier of factor *f* centred on the cursor
+already draws a point *p* at `focus + (p − focus)·f`: inside the disc the markers are
+bigger **and further apart** without a single pixel of their real geometry being touched.
+That is why the earlier version, which moved the ArcGIS graphics with the Sarkar & Brown
+transform, was dropped: it produced the same separation at the cost of a false position.
 
-1. a **small hollow circle** at the true position of each displaced marker;
-2. a **dashed leader line** from that true position to the magnified marker;
-3. a **dashed circle** showing the boundary of the lens, so the reader can see where the
-   distortion stops.
+The overlay therefore draws only two things above the disc: the **dashed ring** marking
+where the magnification stops, and the **name of each uncovered wilaya at the place the
+disc draws it**:
 
-The name of a wilaya is written under its marker as soon as the lens magnifies it
-(`k > 1.25`) or when it is selected. Ten permanent labels over a basemap that prints its
-own toponyms would be unreadable.
+```js
+const ax = lensFocus[0] + (x0 - lensFocus[0]) * factor;
+const ay = lensFocus[1] + (y0 - lensFocus[1]) * factor;
+const shown = distance * factor <= radius - 14;   // still inside the disc?
+```
+
+A wilaya magnified out of the circle is not labelled — the label would point at nothing.
+Ten permanent labels over a basemap that prints its own toponyms would be unreadable
+anyway, which is why the names only exist while the lens is there.
 
 The overlay keeps `pointer-events: none` so that it can never steal panning from the map,
 and the lens listens on the wrapper:
@@ -696,8 +704,8 @@ also run) and checked scenario by scenario, with the browser console open:
 | Hover a bubble | its links turn dark, the others fade |
 | Drag a bubble | the node follows the cursor, its neighbours are pulled along, and it settles back when released |
 | Click on a bubble (*Batna*) | marker, legend and banner follow, the map zooms |
-| Lens = *Magnifying glass*, cursor over the coast | the ArcGIS loupe follows the cursor and shows the map enlarged inside its circle |
-| Lens = *Fisheye*, cursor over the coastal cluster | markers pushed apart and magnified up to 3.4×, leader lines back to the hollow circles, lens ring visible, Ghardaia and Ouargla untouched |
+| Lens = *Magnifying glass*, cursor over the coast | the disc follows the cursor and shows the map enlarged; nothing else changes |
+| Lens = *Fisheye*, cursor over the coastal cluster | same disc, plus the names written on the magnified image, the six covered wilayas outlined in teal in the chart and listed in the banner, Ghardaia and Ouargla dimmed |
 | Lens on, cursor over the bar chart | bars under the cursor widened, compressed names faded, hidden values |
 
 

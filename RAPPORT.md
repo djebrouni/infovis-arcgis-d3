@@ -22,7 +22,7 @@ Extending an ArcGIS Maps SDK + D3.js dashboard
 | `04_bubble_chart.png` | The bubble chart: population against unemployment |
 | `05_lens_region_pie.png` | The region lens: six wilayas caught, highlighted in the pie |
 | `06_lens_region_bar.png` | The same lens with the bar chart on screen |
-| `07_lens_spread_map.png` | The "spread the markers" mode of the lens |
+| `07_lens_fisheye_map.png` | The fisheye lens: the region enlarged, the wilayas named on it |
 | `08_lens_region_bubble.png` | The same lens with the bubble network |
 
 **How to run.** Open the folder in Visual Studio Code and start `ArcGIS_D3.html` with
@@ -46,15 +46,15 @@ values at once.
 
 A **lens** (task 6) can be switched on under the map, with two modes and *off* by default:
 
-* **Fisheye lens — zoom the region** — a circle that follows the cursor and shows the map
-  enlarged inside it (1.4× to 4.6×). The lens reads an **area**, never a particular marker;
-* **Fisheye — spread the markers** — the Sarkar & Brown circular distortion, which pushes
-  the markers around the cursor apart and magnifies them, leaving the rest of the map
-  untouched.
+* **Fisheye — zoom the region and reveal it**: a circle that follows the cursor and shows
+  the map enlarged inside it (1.4× to 4.6×), **writes the name of every wilaya** it
+  uncovers on the magnified image, **highlights those wilayas in the chart** on the right
+  and lists them in the banner;
+* **Magnifying glass — zoom only**: the same optics, and nothing else.
 
-In **both** modes, every wilaya whose true position falls inside the lens circle is
-**highlighted in the chart on the right** (teal outline, the others dimmed) and listed in
-the banner: the lens is a selection of a *region*, propagated to the other views.
+The lens always reads an **area**, never a particular marker: it answers *"what is
+here?"*, and the fisheye mode turns that answer into a selection of a region that the
+other views follow.
 
 As soon as a lens is active it also works on the **bar chart**, where a one-dimensional
 fisheye widens the bars under the cursor. The **bubble chart** has its own interaction: a
@@ -314,119 +314,86 @@ not the only one.
 
 ---
 
-## 8. Task 6 — The lens: magnifying glass and fisheye
+## 8. Task 6 — The lens, and the fisheye
 
 The ten markers are not evenly spread: five of them sit along the coast, a few pixels
 apart at the initial zoom. Zooming in separates them but pushes Ghardaia and Ouargla off
-the screen — the classic **focus + context** problem. The lens offers the two classic
-answers to it, chosen in a dropdown under the map:
+the screen — the classic **focus + context** problem. The lens answers it with one circle
+and two modes, chosen in a dropdown under the map:
 
 | Mode | What it does | What it costs |
 |---|---|---|
-| **Zoom the region** | `view.magnifier`: a circle centred on the cursor that renders the map enlarged (1.4× to 4.6×) inside it | nothing is distorted, but the magnified disc **covers** the context it sits on |
-| **Spread the markers** | the Sarkar & Brown distortion applied to the markers: they are pushed apart and enlarged near the cursor | nothing is hidden, but the displaced markers are **no longer at their true position** |
+| **Fisheye — zoom the region and reveal it** | magnifies the area under the cursor, names the wilayas it uncovers **on the magnified image**, and highlights them in the chart on the right | the magnified disc **covers** the context it sits on |
+| **Magnifying glass — zoom only** | exactly the same optics, nothing else | the same, without the reading aids |
 
-Both modes share the same circle, the same radius, and the same consequence on the rest of
-the page: the wilayas inside the circle are highlighted everywhere else.
+Both use the magnifier built into the ArcGIS view; outside the circle the map is
+untouched, so the **overview survives** — that is what makes it focus + context and not a
+zoom.
 
-The two are deliberately both present: they are the *overlay* and the *distortion* answers
-to the same problem, and the dropdown lets the reader compare them on the same data. The
-one-dimensional fisheye of the bar chart (section 8.4) is active in both modes.
-
-### 8.1 Zooming the region
+### 8.1 The optics
 
 ```js
 view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };   // the cursor
-view.magnifier.offset = { x: 0, y: 0 };
-view.magnifier.size = 2 * lens.radius();                 // the disc covers the circle
-view.magnifier.factor = 1 + lens.distortion() / 2.5;     // the "Strength" slider
-view.magnifier.visible = true;
+view.magnifier.offset   = { x: 0, y: 0 };
+view.magnifier.size     = 2 * lens.radius();             // the disc = the lens circle
+view.magnifier.factor   = 1 + lens.distortion() / 2.5;   // the "Strength" slider
+view.magnifier.visible  = true;
 ```
 
-The disc is centred on the **cursor** and its diameter is exactly the diameter of the lens
-circle, so what the reader sees enlarged is precisely the region the lens declares it is
-reading. An earlier version attached the loupe to the **most magnified marker**; it was
-removed because it made the lens follow a *point* instead of an *area*.
+The disc is centred on the **cursor** and its diameter is exactly that of the lens circle,
+so what is enlarged is precisely the region the ring declares. An earlier version attached
+the loupe to the **most magnified marker**; it was removed because it made the lens follow
+a *point* instead of an *area*.
 
-The ArcGIS view carries a `Magnifier` object; it renders a magnified copy of the view
-inside a circle at the given screen position, with its own mask and crosshair. Nothing is
-displaced and no marker has to be redrawn: the loupe shows the map as it is, only bigger.
-It is the honest answer when the question is *what exactly is under the cursor*, and the
-natural one when the user expects a lens to behave like a lens.
+**The markers are never moved and never resized.** A magnifier of factor *f* centred on
+the cursor shows a point *p* at `focus + (p − focus)·f`, so inside the disc the markers
+already appear bigger **and further apart** — the separation is produced by the optics, not
+by a displacement of the data. The geometry on the map therefore stays true at all times,
+which is the honest answer to the usual criticism of distortion lenses.
 
-### 8.2 The fisheye algorithm
+### 8.2 What the fisheye adds: the names, in the right place
 
-The implementation is the **Sarkar & Brown circular fisheye** (1992), the same algorithm
-as the `d3.fisheye` plugin used in the force-graph lab. It was ported into the file by
-hand because the application must stay in a single HTML file and because the plugin
-targets D3 v3 (`d3.rebind`, which no longer exists in v7).
+The magnifier can enlarge the map but it cannot add anything to it. The overlay therefore
+writes the name of each uncovered wilaya **at the position where the disc draws it**:
 
 ```js
-function fisheye(d) {
-  const dx = d.x - focus[0], dy = d.y - focus[1];
-  const dd = Math.sqrt(dx * dx + dy * dy);
-  if (!dd || dd >= radius) return { x: d.x, y: d.y, z: dd >= radius ? 1 : 10 };
-  const k = k0 * (1 - Math.exp(-dd * k1)) / dd * 0.75 + 0.25;
-  return { x: focus[0] + dx * k, y: focus[1] + dy * k, z: Math.min(k, 10) };
-}
-// with k0 = e^D / (e^D - 1) * R  and  k1 = D / R
+const ax = lensFocus[0] + (x0 - lensFocus[0]) * factor;
+const ay = lensFocus[1] + (y0 - lensFocus[1]) * factor;
+// drawn only while the magnified position is still inside the disc
+const shown = distance * factor <= radius - 14;
 ```
 
-Reading of the formula:
+A wilaya whose magnified position falls outside the circle is **not** labelled: it is not
+visible in the disc, so a label there would point at nothing. This is why the lens usually
+names three or four wilayas out of the six it covers.
 
-* `R` (radius) is the size of the lens, `D` (distortion) its strength; both are exposed as
-  sliders, so the effect can be demonstrated and tuned (defaults: R = 190 px, D = 5).
-* Outside the radius nothing moves (`k = 1`): the **context is preserved exactly**.
-* Inside, a point is pushed **away from the focus** along the line that joins it to the
-  focus — the direction, and therefore the topology of the neighbourhood, is preserved.
-  Only the distance is distorted, through the saturating function `(1 - e^{-dd·k1})/dd`,
-  which spreads the points closest to the focus the most.
-* `z` is the local magnification factor.
+### 8.3 What the lens does to the other views
 
-### 8.3 The fisheye on the map: the lens moves the ArcGIS markers themselves
-
-The lens does not act on a drawing placed over the map: it acts on the **real ArcGIS
-graphics**. For every wilaya, the true geographic position is projected to pixels with
-`view.toScreen()`, distorted, converted back to map coordinates with `view.toMap()` and
-assigned to the graphic; the symbol is rebuilt with a size multiplied by the local
-magnification (up to **3.4×**, so the markers under the cursor are genuinely zoomed in):
-
-```js
-const distorted = lens({ x: x0, y: y0 });
-marker.geometry = view.toMap({ x: distorted.x, y: distorted.y });
-marker.symbol = createMarkerSymbol(d, isSelected, magnification);
-```
-
-A displaced marker is a lie about geography, so three things are drawn in a thin SVG
-overlay above the view, and they are the only things that overlay still draws:
-
-* a **small hollow circle** at the true position of every displaced marker;
-* a **dashed leader line** from that true position to the magnified marker;
-* a **dashed circle** showing the boundary of the lens, so the reader knows which part of
-  the map is distorted and which is not.
-
-The name of a wilaya appears under its marker as soon as the lens magnifies it, and
-disappears when the lens leaves — labels are a detail given on demand, not a permanent
-layer over the basemap.
-
-### 8.3bis What the lens does to the other views
-
-The lens is not only a reading aid on the map: it is a **selection of a region**, and it is
-propagated like any other selection.
+The lens is not only a reading aid on the map: in fisheye mode it is a **selection of a
+region**, propagated like any other selection.
 
 ```js
 const inside = Math.hypot(x0 - lensFocus[0], y0 - lensFocus[1]) <= lens.radius();
 ```
 
-The test is made on the **true** screen position `x0, y0`, never on the distorted one, so
-the set of wilayas caught by the lens does not depend on the mode and does not change
-while the markers are being pushed around. Every wilaya in that set gets, in the pie, the
-bar chart and the bubble network, a **teal outline** — the same teal as the lens ring, so
-the two read as one mechanism — while the others drop to 35 % opacity. The banner lists
-them: *"In the lens (6): Algiers, Constantine, Annaba, Bejaia, Setif, Batna"*.
+The test uses the **true** screen position, so the set does not depend on the zoom factor.
+Every wilaya in that set gets, in the pie, the bar chart and the bubble network, a **teal
+outline** — the same teal as the lens ring, so the two read as one mechanism — while the
+others drop to 35 % opacity. The banner lists them: *"In the lens (6): Algiers,
+Constantine, Annaba, Bejaia, Setif, Batna"*.
 
 The precedence is explicit: **a selected wilaya wins over the lens**, the lens wins over
-the default state. Otherwise two highlights would compete for the same mark.
+the default state; otherwise two highlights would compete for the same mark. And the
+**magnifying glass mode does none of this** — it zooms, period.
+
+### 8.3bis Where the Sarkar & Brown algorithm is used
+
+The circular fisheye of Sarkar & Brown (1992) — ported into the file from the `d3.fisheye`
+plugin of the force-graph lab, because the application must stay a single file — is kept
+in the page and drives the **bar chart**: its one-dimensional variant widens the bars under
+the cursor (§8.4). On the map we deliberately use the **optical** lens instead of the
+geometric displacement, because displacing markers makes the map lie about geography while
+the magnifier does not.
 
 ### 8.4 On the bar chart: a one-dimensional lens
 
@@ -494,22 +461,21 @@ Marks and channels used:
 | Population share | Part of a whole | Slice | Angle |
 | Similarity of two wilayas | Quantitative | Link | Thickness + length (force layout) |
 | Current indicator | Quantitative | Bubble | Area (`scaleSqrt`) |
-| Magnification | Interaction state | Marker | Size + displacement (fisheye) or magnified disc (loupe) |
+| Magnification | Interaction state | Map region | Magnified disc (optical lens) |
 | Selection | Binary state | All views | Outline width + dimming of the others |
 
-The fisheye belongs to the **distortion-based focus + context** family of the course:
-instead of replacing the overview with a detail view (zoom), it deforms the space so that
-detail and context coexist in the same image. Its known cost is that positions become
-false, which is why the leader lines, the lens outline and the *Off* mode are part
-of the design and not decoration.
+The lens belongs to the **focus + context** family of the course: instead of replacing the
+overview with a detail view, it puts the detail inside the overview. We use the *overlay*
+variant on the map (the magnified disc, which hides what it covers but never lies about a
+position) and the *distortion* variant on the bar chart (the one-dimensional fisheye,
+which lies about nothing because a bar keeps its value, only its width changes).
 
 ---
 
 ## 10. Known limits
 
-* In **fisheye** mode the markers are **not** at their true geographic position; the hollow
-  circles and the leader lines mitigate this, they do not cancel it. In **magnifying
-  glass** mode nothing moves, but the disc hides the part of the map it covers.
+* The lens **hides the part of the map its disc covers** — that is the price of an overlay
+  technique. Nothing is displaced, so no position is ever false.
 * The bubble network has no axes: it shows *who resembles whom*, not how much. The
   layout also changes slightly from one run to the next, as every force layout does.
 * The subject's task 6 asks for a bar chart drawn *inside* the map. That version was built

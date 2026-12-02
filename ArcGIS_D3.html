@@ -218,20 +218,6 @@
       text-anchor: middle;
     }
 
-    .marker-leader {
-      stroke: #11263c;
-      stroke-width: 1.2;
-      stroke-dasharray: 3 2;
-      opacity: 0.85;
-    }
-
-    .marker-home {
-      fill: none;
-      stroke: #11263c;
-      stroke-width: 1;
-      opacity: 0.5;
-    }
-
     .lens-halo {
       fill: none;
       stroke: #ffffff;
@@ -577,8 +563,8 @@
           Lens (hover the map)
           <select id="lensMode">
             <option value="off">Off</option>
-            <option value="region">Fisheye lens — zoom the region</option>
-            <option value="spread">Fisheye — spread the markers</option>
+            <option value="fisheye">Fisheye — zoom the region and reveal it</option>
+            <option value="glass">Magnifying glass — zoom only</option>
           </select>
         </label>
         <label>
@@ -748,14 +734,10 @@
     // TASK 2: the marker carries the colour of its wilaya; the
     // selected one gets a thicker, dark outline instead of a new
     // colour, so its identity colour is never lost.
-    // `scale` is the magnification given by the fisheye lens (1 = no lens),
-    // `inLens` is true for a wilaya caught inside the lens circle.
-    function createMarkerSymbol(d, isSelected, scale, inLens) {
-      const k = scale || 1;
-      const base = isSelected ? 15 : 10;
-
-      // When a wilaya is selected, the others are dimmed exactly as in
-      // the charts - the hue itself is kept.
+    // `inLens` is true for a wilaya the lens currently covers. The marker
+    // is never moved nor resized: the magnifier does the enlarging, so the
+    // geometry on the map always stays true.
+    function createMarkerSymbol(d, isSelected, inLens) {
       const fill = d3.color(color(d.wilaya));
       const dimmed = (selectedWilaya !== null && !isSelected) ||
                      (selectedWilaya === null && lensWilayas.size > 0 && !inLens);
@@ -768,19 +750,15 @@
         outlineColor = "#11263c";
         outlineWidth = 3;
       } else if (inLens) {
-        // same teal as the lens ring: "this one is inside the lens"
-        outlineColor = "#087e8b";
+        outlineColor = "#087e8b";   // the teal of the lens ring
         outlineWidth = 2.5;
       }
 
       return new SimpleMarkerSymbol({
         style: "circle",
         color: fill.formatRgb(),
-        size: base * k,
-        outline: {
-          color: outlineColor,
-          width: outlineWidth * Math.min(k, 1.6)
-        }
+        size: isSelected ? 15 : 10,
+        outline: { color: outlineColor, width: outlineWidth }
       });
     }
 
@@ -812,27 +790,23 @@
     });
 
     // =========================================================
-    // 5. TASK 6 - THE FISHEYE LENS ON THE MAP
-    // The lens works directly on the ArcGIS markers: their screen
-    // position is distorted, converted back to map coordinates with
-    // view.toMap(), and their symbol is enlarged by the local
-    // magnification factor. A thin SVG overlay drawn on top of the
-    // view carries only what the lens needs to stay honest: its
-    // outline, the leader lines and the names of the magnified
-    // wilayas.
+    // 5. TASK 6 - THE LENS ON THE MAP
+    // Two modes, one circle: both magnify the REGION under the cursor
+    // with the magnifier built into the ArcGIS view. The "fisheye"
+    // mode also reveals that region - it writes the name of every
+    // wilaya on the magnified image and propagates the set of covered
+    // wilayas to the pie, the bar chart and the network. The
+    // "magnifying glass" mode only zooms.
+    // A thin SVG overlay above the view draws the lens outline and
+    // those names; the markers themselves are never moved.
     // =========================================================
 
     const mapWrap = document.getElementById("mapWrap");
     const overlay = d3.select("#mapOverlay");
 
-    const homeLayer = overlay.append("g").attr("class", "home-layer");
-    const leaderLayer = overlay.append("g").attr("class", "leader-layer");
     const lensLayer = overlay.append("g").attr("class", "lens-layer");
     const ringLayer = overlay.append("g").attr("class", "ring-layer");
     const labelLayer = overlay.append("g").attr("class", "label-layer");
-
-    // Largest magnification applied to a marker.
-    const MAX_MAGNIFICATION = 3.4;
 
     // ---------------------------------------------------------
     // 5.1 The fisheye algorithm (Sarkar & Brown circular lens)
@@ -897,15 +871,15 @@
 
     const lens = fisheyeCircular();
 
-    // "off" | "region" (the lens magnifies the area under the cursor)
-    //       | "spread" (Sarkar & Brown distortion of the marker positions)
+    // "off"     | nothing
+    // "fisheye"  | magnifies the region under the cursor AND reveals it:
+    //              the wilayas it covers are named on the magnified image,
+    //              highlighted in the chart and listed in the banner
+    // "glass"    | the same optical zoom, and nothing else
     let lensMode = "off";
     let fisheyeEnabled = false;   // true as soon as a lens is active
     let lensFocus = null;         // [x, y] in overlay coordinates, or null
     let overlayFrame = null;      // requestAnimationFrame handle
-
-    // Magnification currently applied to each marker (1 = none).
-    const magnificationByWilaya = new Map(data.map(d => [d.wilaya, 1]));
 
     const lensModeSelect = document.getElementById("lensMode");
     const fisheyeRadius = document.getElementById("fisheyeRadius");
@@ -923,7 +897,9 @@
       // The lens is aimed at the REGION under the cursor, not at a
       // particular wilaya: the magnifier is centred on the pointer and
       // its disc covers exactly the lens circle (size = 2 x radius).
-      if (lensMode === "region" && lensFocus) {
+      // Both modes use the same optics; only what is drawn on top and
+      // what is propagated to the other views differs.
+      if ((lensMode === "fisheye" || lensMode === "glass") && lensFocus) {
         view.magnifier.position = { x: lensFocus[0], y: lensFocus[1] };
         view.magnifier.offset = { x: 0, y: 0 };
         view.magnifier.size = 2 * lens.radius();
@@ -1019,8 +995,9 @@
         .attr("height", mapWrap.clientHeight);
 
       const lensOn = lensMode !== "off" && lensFocus !== null;
-      const spreading = lensMode === "spread" && lensFocus !== null;
+      const reveals = lensMode === "fisheye" && lensFocus !== null;
       const radius = lens.radius();
+      const factor = 1 + lens.distortion() / 2.5;
 
       // Geographic position -> screen position, for every wilaya.
       const items = data.map(function (d) {
@@ -1028,32 +1005,28 @@
         const x0 = home ? home.x : -9999;
         const y0 = home ? home.y : -9999;
 
-        let x = x0;
-        let y = y0;
-        let k = 1;
+        const dx = x0 - (lensFocus ? lensFocus[0] : -99999);
+        const dy = y0 - (lensFocus ? lensFocus[1] : -99999);
+        const distance = Math.sqrt(dx * dx + dy * dy);
 
-        // Only the "spread" mode moves the markers.
-        if (spreading) {
-          const distorted = lens({ x: x0, y: y0 });
-          x = distorted.x;
-          y = distorted.y;
-          k = Math.max(1, Math.min(MAX_MAGNIFICATION, distorted.z));
-        }
-
-        // Inside the lens? Always measured on the TRUE position, so the
-        // set does not depend on the distortion.
-        const inside = lensOn &&
-          Math.hypot(x0 - lensFocus[0], y0 - lensFocus[1]) <= radius;
+        // Where the magnified disc DRAWS this wilaya: a lens of factor f
+        // centred on the cursor shows a point p at focus + (p - focus) * f.
+        const ax = lensFocus ? lensFocus[0] + dx * factor : x0;
+        const ay = lensFocus ? lensFocus[1] + dy * factor : y0;
 
         return {
-          d: d, x0: x0, y0: y0, x: x, y: y, k: k,
-          inside: inside,
-          moved: Math.hypot(x - x0, y - y0) > 3
+          d: d,
+          x0: x0, y0: y0,
+          ax: ax, ay: ay,
+          inside: lensOn && distance <= radius,
+          // visible inside the disc once magnified?
+          shown: lensOn && distance * factor <= radius - 14
         };
       });
 
-      // --- the wilayas caught by the lens drive the other views ---
-      const caught = items.filter(it => it.inside).map(it => it.d.wilaya);
+      // --- the wilayas the lens covers drive the other views ---
+      // (only the fisheye does this: the magnifying glass zooms, period)
+      const caught = reveals ? items.filter(it => it.inside).map(it => it.d.wilaya) : [];
       const signature = caught.join("|");
 
       if (signature !== lensSignature) {
@@ -1063,27 +1036,10 @@
         updateBanner();
       }
 
-      // --- move and magnify the markers (spread mode only) ---
-      items.forEach(function (it) {
-        const marker = graphicByWilaya.get(it.d.wilaya);
-        if (!marker) return;
-
-        magnificationByWilaya.set(it.d.wilaya, it.k);
-
-        if (it.moved) {
-          // The distorted pixel position is converted back to map
-          // coordinates, so the ArcGIS graphic itself is displaced.
-          const mapPoint = view.toMap({ x: it.x, y: it.y });
-          if (mapPoint) marker.geometry = mapPoint;
-        } else if (marker.geometry !== pointByWilaya.get(it.d.wilaya)) {
-          marker.geometry = pointByWilaya.get(it.d.wilaya);
-        }
-      });
-
       refreshMarkerSymbols();
       updateMagnifier();
 
-      // --- the lens outline: it shows which REGION is being read ---
+      // --- the lens outline, so the reader sees which region is read ---
       lensLayer.selectAll("circle.lens-ring")
         .data(lensOn ? [lensFocus] : [])
         .join("circle")
@@ -1093,48 +1049,27 @@
         .attr("r", radius);
 
       ringLayer.selectAll("circle.lens-halo")
-        .data(lensMode === "region" && lensFocus ? [lensFocus] : [])
+        .data(lensOn ? [lensFocus] : [])
         .join("circle")
         .attr("class", "lens-halo")
         .attr("cx", p => p[0])
         .attr("cy", p => p[1])
         .attr("r", radius + 2);
 
-      // --- the true position of a displaced marker, and the line to it ---
-      const moved = items.filter(it => it.moved);
-
-      homeLayer.selectAll("circle")
-        .data(moved, it => it.d.wilaya)
-        .join("circle")
-        .attr("class", "marker-home")
-        .attr("cx", it => it.x0)
-        .attr("cy", it => it.y0)
-        .attr("r", 3);
-
-      leaderLayer.selectAll("line")
-        .data(moved, it => it.d.wilaya)
-        .join("line")
-        .attr("class", "marker-leader")
-        .attr("x1", it => it.x0)
-        .attr("y1", it => it.y0)
-        .attr("x2", it => it.x)
-        .attr("y2", it => it.y);
-
-      // --- names: the selected wilaya, and the ones the lens enlarges ---
-      // In "region" mode the magnifier already redraws the map inside the
-      // disc, so writing labels there would collide with the magnified
-      // image: the names of the wilayas caught by the lens go to the
-      // banner instead.
-      const labelled = items.filter(
-        it => it.d.wilaya === selectedWilaya || (spreading && it.k > 1.25)
+      // --- the names, written ON the magnified image ---
+      // The magnifier already draws the markers enlarged and spread apart
+      // at their apparent position; the only thing it cannot add is the
+      // name of each wilaya, so the overlay writes it exactly there.
+      const named = items.filter(
+        it => (reveals && it.shown) || it.d.wilaya === selectedWilaya
       );
 
       labelLayer.selectAll("text")
-        .data(labelled, it => it.d.wilaya)
+        .data(named, it => it.d.wilaya)
         .join("text")
         .attr("class", "map-label")
-        .attr("x", it => it.x)
-        .attr("y", it => it.y + 10 + (it.k * 10) / 2)
+        .attr("x", it => (reveals && it.shown) ? it.ax : it.x0)
+        .attr("y", it => ((reveals && it.shown) ? it.ay : it.y0) + 20)
         .text(it => it.d.wilaya);
     }
 
@@ -1148,7 +1083,6 @@
         marker.symbol = createMarkerSymbol(
           d,
           d.wilaya === selectedWilaya,
-          magnificationByWilaya.get(d.wilaya) || 1,
           lensWilayas.has(d.wilaya)
         );
       });
@@ -1924,7 +1858,7 @@
       // marker the user clicks is not where the marker really is: the
       // click is mapped back through the magnification before the hit
       // test, otherwise clicking what you see misses it.
-      if (lensMode === "region" && lensFocus) {
+      if (lensMode !== "off" && lensFocus) {
         const dx = event.x - lensFocus[0];
         const dy = event.y - lensFocus[1];
 
